@@ -3,6 +3,7 @@
 import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import { send, reply, inbox, history, status, directory, resolve, liveStatuses, detectClaudeSelf, keyOf, label, APP_LABEL } from './shadow-core.mjs';
+import { createMission, missionReceipt } from './missions.mjs';
 
 const VERSION = createRequire(import.meta.url)('../package.json').version;
 const APP = (process.env.SHADOW_APP || '').toLowerCase(); // claude | codex | agy | opencode
@@ -17,12 +18,16 @@ async function who(me) {
 
 const me = { type: 'string', description: 'Your own chat title (required in Codex/Antigravity/OpenCode; omit in Claude).' };
 const tools = [
-  { name: 'shadow_send', description: 'Message one or more Claude/Codex/Antigravity/OpenCode chats by the chat title the user gives. Idle chats are woken; busy ones get it mid-turn or right after.',
+  { name: 'shadow_send', description: 'Message one or more Claude/Codex/Antigravity/OpenCode chats by the chat title the user gives. Idle chats are woken; busy ones get it mid-turn or right after. With new_session=true, create a new OpenCode session (a visible mission) instead of reusing an existing chat.',
     inputSchema: { type: 'object', required: ['to', 'body'], properties: {
-      to: { description: 'Chat title, or an array of titles. Prefix "codex:", "agy:", "opencode:" or "claude:" if titles clash across apps.', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+      to: { description: 'Chat title, or an array of titles. Prefix "codex:", "agy:", "opencode:" or "claude:" if titles clash across apps. With new_session=true this is the harness id (default opencode).', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
       body: { type: 'string', description: 'Message text, in the language the user speaks with you.' },
-      model: { type: 'string', description: 'Optional model for the receiver, e.g. provider/model#variant. Applied where the harness supports CLI selection (OpenCode); otherwise the result reports model_applied:false with a reason.' },
-      agent: { type: 'string', description: 'Optional agent/persona for the receiver. Applied where the harness supports CLI selection (OpenCode); otherwise the result reports agent_applied:false with a reason.' }, me } } },
+      new_session: { type: 'boolean', description: 'Create a new OpenCode session for this task instead of messaging an existing chat. Returns a mission id and a watch command.' },
+      title: { type: 'string', description: 'Short mission title shown in receipts and the mission log.' },
+      model: { type: 'string', description: 'Optional model for the receiver, e.g. provider/model#variant. Applied where the harness supports CLI selection (OpenCode); otherwise the result reports model_applied:false with a reason. For a mission, an invalid model fails before delivery with closest matches.' },
+      agent: { type: 'string', description: 'Optional agent/persona for the receiver. Applied where the harness supports CLI selection (OpenCode); otherwise the result reports agent_applied:false with a reason.' },
+      fallback_model: { description: 'Model or array of models tried only when validation or delivery proves the primary unavailable; the switch is recorded in the mission log.', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+      me } } },
   { name: 'shadow_reply', description: 'Answer a Shadow message you received, using the ref from its "↩ shadow_reply(ref=…)" line.',
     inputSchema: { type: 'object', required: ['ref', 'body'], properties: { ref: { type: 'string' }, body: { type: 'string' } } } },
   { name: 'shadow_inbox', description: 'Read unread messages. wait_seconds > 0 blocks until one arrives (max 3600).',
@@ -42,7 +47,18 @@ const tools = [
 
 async function call(name, a) {
   switch (name) {
-    case 'shadow_send': return send({ from: await who(a.me), to: a.to, body: a.body, model: a.model, agent: a.agent });
+    case 'shadow_send': {
+      if (a.new_session) {
+        const to = Array.isArray(a.to) ? a.to[0] : a.to;
+        const fallback = Array.isArray(a.fallback_model) ? a.fallback_model : (a.fallback_model ? [a.fallback_model] : []);
+        const rec = await createMission({ task: a.body, to: to || 'opencode', model: a.model, agent: a.agent,
+          title: a.title, fallbackModels: fallback });
+        return { from: 'Shadow Missions', mission_id: rec.id, new_session: true, status: rec.status,
+          target: rec.target, session: rec.session, model: rec.model, agent: rec.agent, delivery: rec.delivery,
+          watch: `shadow mission watch ${rec.id}`, receipt: missionReceipt(rec) };
+      }
+      return send({ from: await who(a.me), to: a.to, body: a.body, model: a.model, agent: a.agent });
+    }
     case 'shadow_reply': return reply(a);
     case 'shadow_inbox': return inbox(await who(a.me), { wait: Number(a.wait_seconds) || 0, peek: Boolean(a.peek) });
     case 'shadow_status': {

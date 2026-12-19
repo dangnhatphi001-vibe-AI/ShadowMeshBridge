@@ -81,10 +81,10 @@ function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
-function run(exe, args, timeout = 30000) {
+export function run(exe, args, timeout = 30000, opts = {}) {
   return new Promise(res => {
     let out = '';
-    const c = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
     const keep = d => { if (out.length < 8000) out += d; };
     c.stdout.on('data', keep); c.stderr.on('data', keep);
     const t = setTimeout(() => c.kill(), timeout);
@@ -174,9 +174,11 @@ async function getSecret() {
 }
 function msgDigest(m, secret) {
   // Model/agent selection is signed only when present, so older signatures stay valid.
+  // Mission linkage is signed the same way: legacy messages keep their old digest.
   const selection = (m.model || m.agent) ? [m.model || '', m.agent || ''] : [];
+  const mission = (m.mission || m.in_reply_to) ? [m.mission || '', m.in_reply_to || ''] : [];
   const payload = JSON.stringify([1, m.id, m.at, m.from?.key, m.from?.app, m.from?.title,
-    m.to?.key, m.to?.app, m.to?.title, m.hops || 0, m.body, ...selection]);
+    m.to?.key, m.to?.app, m.to?.title, m.hops || 0, m.body, ...selection, ...mission]);
   return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }
 function verifyMessage(m, secret) {
@@ -438,16 +440,32 @@ function selectionReason(app, caps, kind, deliveryMode, wake, wakeAllowed, wakeS
   return `${targetName} has no ${kind} selection support.`;
 }
 
-export async function send({ from, to, body, wake = true, hops = 0, model, agent }) {
+// Human-readable delivery path for receipts. `delivery` keeps its historical
+// live/wake/inbox values so existing clients and tests keep working.
+async function deliveryPath(target, mode) {
+  if (mode === 'live') return 'mcp';
+  if (mode === 'inbox') return 'inbox';
+  if (target.app === 'agy') return 'sidecar';
+  if (target.app === 'claude') return 'hook';
+  if (target.app === 'codex') return (await codexBusy(target.id)) ? 'hook' : 'cli-wake';
+  if (target.app === 'opencode') return 'cli-wake';
+  return 'inbox';
+}
+
+export async function send({ from, to, body, wake = true, hops = 0, model, agent, mission, in_reply_to }) {
   if (!body) throw err('Missing message body.');
   hops = Number.isInteger(hops) && hops > 0 ? hops : 0;
   const reqModel = typeof model === 'string' && model.trim() ? model.trim() : null;
   const reqAgent = typeof agent === 'string' && agent.trim() ? agent.trim() : null;
+  const reqMission = typeof mission === 'string' && mission.trim() ? mission.trim() : null;
+  const reqReply = typeof in_reply_to === 'string' && in_reply_to.trim() ? in_reply_to.trim() : null;
   if (hops > MAX_HOPS) {
     await logLoop({ event: 'stopped', from: String(from ?? ''), hops });
     throw err(`Message loop stopped after ${MAX_HOPS} hops between chats. Ask the user how to continue.`, { code: 'ELOOP', hops });
   }
-  const sender = await resolve(from);
+  // Mission replies use a synthetic identity (the new session has no chat title
+  // yet), so accept a complete {app,id,title} entry as well as a lookup name.
+  const sender = from && typeof from === 'object' && from.app && from.id ? from : await resolve(from);
   const secret = await getSecret();
   const results = [];
   for (const target of await Promise.all([].concat(to).map(t => resolve(t)))) {
@@ -470,12 +488,21 @@ export async function send({ from, to, body, wake = true, hops = 0, model, agent
     if (hops) msg.hops = hops;
     if (reqModel) msg.model = reqModel;
     if (reqAgent) msg.agent = reqAgent;
+    if (reqMission) msg.mission = reqMission;
+    if (reqReply) msg.in_reply_to = reqReply;
     msg.sig = `v1:${msgDigest(msg, secret)}`;
     await writeAtomic(path.join(box(key, 'inbox'), `${msg.id}.json`), msg);
     writeAtomic(path.join(box(fromKey, 'sent'), `${msg.id}.json`), msg).catch(() => {});
     const deliveryMode = await delivery(target, wakeAllowed);
     const caps = capabilitiesFor(target.app);
     const r = { to: label(target), key, id: msg.id, delivery: deliveryMode };
+    r.message_id = msg.id;
+    r.target = { app: target.app, key, title: target.title || target.id,
+      ...(target.directory ? { directory: target.directory } : {}) };
+    r.delivery_path = await deliveryPath(target, deliveryMode);
+    r.watch = `shadow history --me ${JSON.stringify(label(sender))} --with ${JSON.stringify(label(target))}`;
+    if (reqMission) r.mission_id = reqMission;
+    if (reqReply) r.in_reply_to = reqReply;
     const canApplyCli = (kind, cap) => cap === 'cli' && deliveryMode === 'wake' && wakeAllowed && wake;
     if (reqModel) {
       r.model_requested = reqModel;
@@ -484,6 +511,8 @@ export async function send({ from, to, body, wake = true, hops = 0, model, agent
         r.model_applied = false;
         r.model_reason = selectionReason(target.app, caps, 'model', deliveryMode, wake, wakeAllowed, wake_suppressed);
       }
+      r.model = { requested: reqModel, applied: Boolean(r.model_applied),
+        ...(r.model_reason ? { reason: r.model_reason } : {}) };
     }
     if (reqAgent) {
       r.agent_requested = reqAgent;
@@ -492,6 +521,8 @@ export async function send({ from, to, body, wake = true, hops = 0, model, agent
         r.agent_applied = false;
         r.agent_reason = selectionReason(target.app, caps, 'agent', deliveryMode, wake, wakeAllowed, wake_suppressed);
       }
+      r.agent = { requested: reqAgent, applied: Boolean(r.agent_applied),
+        ...(r.agent_reason ? { reason: r.agent_reason } : {}) };
     }
     if (wake_suppressed) r.wake_suppressed = true;
     if (r.delivery === 'inbox' && wake) {
@@ -500,13 +531,21 @@ export async function send({ from, to, body, wake = true, hops = 0, model, agent
         : 'The chat cannot be woken right now (app closed?): the message waits and is delivered when the chat opens.';
     }
     if (target.others?.length) r.same_title = target.others;
+    r.receipt = [
+      `message ${msg.id}`,
+      `target: ${r.target.title} (${target.app})${target.directory ? ` in ${target.directory}` : ''}`,
+      reqModel ? `model: requested ${reqModel}, applied ${Boolean(r.model_applied)}${r.model_reason ? ` (${r.model_reason})` : ''}` : null,
+      reqAgent ? `agent: requested ${reqAgent}, applied ${Boolean(r.agent_applied)}${r.agent_reason ? ` (${r.agent_reason})` : ''}` : null,
+      `delivery: ${r.delivery_path}`,
+      `watch: ${r.watch}`,
+    ].filter(Boolean).join('\n');
     results.push(r);
   }
   return { from: label(sender), sent: results };
 }
 // The OpenCode CLI (verified shape: `opencode run --session <id> <text>`).
 // An explicit SHADOW_OPENCODE_EXE never falls back to PATH, so tests stay isolated.
-const opencodeExe = () => {
+export const opencodeExe = () => {
   if (process.env.SHADOW_OPENCODE_EXE) return fs.existsSync(process.env.SHADOW_OPENCODE_EXE) ? process.env.SHADOW_OPENCODE_EXE : null;
   const name = isWindows() ? 'opencode.exe' : 'opencode';
   const candidates = [path.join(HOME, '.opencode', 'bin', name), findOnPath('opencode'), path.join(HOME, '.local', 'bin', name)];
@@ -729,22 +768,25 @@ export async function mailText(key, msgs, { tag = '[Shadow] ', limit = CMDLINE_T
   if (footer) parts.push(footer);
   return parts.join('\n\n');
 }
-async function makeRef(me, to, hops = 0) {
+export async function makeRef(me, to, hops = 0, extra = {}) {
   const ref = crypto.createHash('sha1').update(`${me}|${to}`).digest('hex').slice(0, 6);
   const file = path.join(DATA, 'refs', `${ref}.json`);
   const cur = await readJson(file);
   const h = Math.max(0, Number(hops) || 0);
-  if (!cur || cur.me !== me || cur.to !== to || (Number(cur.hops) || 0) !== h) {
-    const rec = { me, to };
-    if (h) rec.hops = h;
-    await writeAtomic(file, rec);
-  }
+  const rec = { me, to };
+  if (h) rec.hops = h;
+  if (extra.from) rec.from = extra.from;
+  if (extra.mission) rec.mission = extra.mission;
+  if (extra.in_reply_to) rec.in_reply_to = extra.in_reply_to;
+  if (!cur || JSON.stringify(cur) !== JSON.stringify(rec)) await writeAtomic(file, rec);
   return ref;
 }
 export async function reply({ ref, body }) {
   const r = await readJson(path.join(DATA, 'refs', `${String(ref ?? '').replace(/[^0-9a-f]/gi, '')}.json`));
   if (!r) throw err(`Unknown ref "${ref}". Use shadow_send(to=<chat name>) instead.`);
-  return send({ from: r.me, to: r.to, body, hops: Math.max(0, Number(r.hops) || 0) + 1 });
+  const from = r.from && r.from.app && r.from.id ? r.from : r.me;
+  return send({ from, to: r.to, body, hops: Math.max(0, Number(r.hops) || 0) + 1,
+    ...(r.mission ? { mission: r.mission } : {}), ...(r.in_reply_to ? { in_reply_to: r.in_reply_to } : {}) });
 }
 
 // ---------------------------------------------------- wake Codex/Antigravity

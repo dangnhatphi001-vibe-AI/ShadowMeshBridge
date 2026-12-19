@@ -243,6 +243,33 @@ export function capabilitiesFor(app) {
   const def = byId(app);
   return def ? def.capabilities : { model: 'none', agent: 'none' };
 }
+
+// What Shadow can actually do with a harness, not just what its config format
+// allows. full-control means wake + a brand-new session + per-message model
+// selection; two-way-messaging means mail can arrive and be answered but at
+// least one of those controls is missing; instructions-only means the vendor
+// has no native MCP surface Shadow can drive.
+export const CAPABILITY_LEVELS = ['full-control', 'two-way-messaging', 'instructions-only'];
+export function capabilityLevelFor(def, c, det = detectHarness(def, c)) {
+  const mcp = Boolean(def && def.adapter !== 'manual' && def.adapter !== 'aider');
+  const cli = Boolean(def && (def.commands || []).some(cmd => findOnPath(cmd, { platform: c.platform, env: c.env })));
+  const opencode = def?.id === 'opencode';
+  const wake = mcp && (opencode ? cli : ['claude', 'codex', 'agy'].includes(def.id));
+  const newSession = mcp && opencode && cli;
+  const modelSelect = mcp && def.capabilities.model === 'cli' && cli;
+  const missing = [];
+  if (!wake) missing.push('wake');
+  if (!newSession) missing.push('new session');
+  if (!modelSelect) missing.push('model select');
+  let level = 'instructions-only';
+  if (mcp) level = wake && newSession && modelSelect ? 'full-control' : 'two-way-messaging';
+  let reason;
+  if (!mcp) reason = 'no native MCP adapter: Shadow can install instructions only';
+  else if (opencode && !cli) reason = 'OpenCode CLI not found on PATH: wake, new session and model select are unavailable';
+  else if (missing.length) reason = `cannot ${missing.join(', ')}`;
+  else reason = 'wake, new session and model select are available';
+  return { level, wake, new_session: newSession, model_select: modelSelect, cli, mcp, missing, reason, detected: det.present };
+}
 const ALIASES = new Map();
 for (const def of HARNESSES) {
   ALIASES.set(def.id, def);
@@ -1324,6 +1351,7 @@ export function statusFor(def, c, det = detectHarness(def, c)) {
   const base = {
     id: def.id, label: def.label, tier: def.tier, adapter: def.adapter,
     capabilities: def.capabilities, detected: det.present, reasons: det.reasons,
+    capabilityLevel: capabilityLevelFor(def, c, det),
     configFile, displayConfig: configFile ? displayPath(configFile, c) : null,
     status: det.present ? 'not-configured' : 'not-detected', items: [], notes: [], manual: null, error: null,
   };
@@ -1376,6 +1404,10 @@ export function formatScan(results, options = {}) {
     if (r.reasons.length) lines.push(`    detected: ${r.reasons.map(x => reasonDisplay(x, c)).join(', ')}`);
     lines.push(`    config: ${r.displayConfig || 'manual (vendor MCP format not verified)'}`);
     lines.push(`    capabilities: model=${r.capabilities.model} agent=${r.capabilities.agent}`);
+    if (r.capabilityLevel) {
+      const cap = r.capabilityLevel;
+      lines.push(`    level: ${cap.level}${cap.missing.length ? ` — cannot ${cap.missing.join(', ')}` : ' — wake, new session, model select'}`);
+    }
     if (r.status === 'manual' && r.manual) {
       lines.push(`    command: ${r.manual.json}`);
       lines.push(`    fix: add this stdio MCP server by hand in ${r.label}`);
@@ -1553,18 +1585,23 @@ export function executeDoctorAll({ c = makeContext(), out = process.stdout } = {
     results.push(st);
   }
   for (const st of results) {
+    const cap = st.capabilityLevel || capabilityLevelFor(byId(st.id), c);
+    const capLine = `  level: ${cap.level}${cap.missing.length ? ` — cannot ${cap.missing.join(', ')}` : ' — wake, new session, model select'}`;
     if (st.status === 'manual') {
       say(`• ${st.label} (${st.id}): manual — vendor MCP config format is not documented precisely`);
+      say(capLine);
       for (const note of st.notes || []) if (note.fix) say(`      fix: ${note.fix}`);
       continue;
     }
     if (st.status === 'configured') {
       say(`✓ ${st.label} (${st.id}): configured`);
+      say(capLine);
       for (const note of st.notes || []) { say(`  ! ${note.label}`); if (note.fix) say(`      fix: ${note.fix}`); }
       continue;
     }
     const label = st.status === 'config-error' ? 'config error' : st.status === 'not-configured' ? 'not configured' : st.status;
     say(`✗ ${st.label} (${st.id}): ${label}`);
+    say(capLine);
     if (st.error) { bad++; say(`  ✗ ${st.error}`); say(`      fix: repair or restore ${st.displayConfig || 'its config file'} (a .bak-shadow backup may exist), then run shadow install ${st.id}`); }
     for (const item of st.items || []) {
       say(`  ${item.ok ? '✓' : '✗'} ${item.label}`);

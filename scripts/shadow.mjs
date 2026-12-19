@@ -8,6 +8,8 @@
 //   node shadow.mjs find    [name]
 //   node shadow.mjs history --me <name> [--with <name>] [--limit n]
 //   node shadow.mjs name    <custom name>    mailbox for a UI that has no chat title
+//   node shadow.mjs mission <task> [--to opencode] [--model p/m#variant] [--agent name] [--title text] [--fallback-model p/m] [--watch] [--timeout s]
+//   node shadow.mjs missions | mission show <id> | mission watch <id>
 //   node shadow.mjs doctor  check install, stores, presence, locks and recent logs
 //   node shadow.mjs scan | install | uninstall | doctor --all   universal harness installer
 // Internal: wake <key> (Codex/OpenCode), agy-deliver (Antigravity sidecar), claude-watch (Claude hook), codex-hook (Codex hooks).
@@ -27,12 +29,14 @@ if (isUniversal) {
     process.exitCode = 1;
   }
 } else {
-  const opt = { to: [], _: [] };
+  const opt = { to: [], 'fallback-model': [], _: [] };
+  const BOOL = new Set(['peek', 'no-wake', 'clear', 'all', 'doctor', 'watch', 'help', 'json', 'new-session']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) opt._.push(a);
-    else if (a === '--peek' || a === '--no-wake' || a === '--clear' || a === '--all' || a === '--doctor') opt[a.slice(2)] = true;
+    else if (BOOL.has(a.slice(2))) opt[a.slice(2)] = true;
     else if (a === '--to') opt.to.push(argv[++i]);
+    else if (a === '--fallback-model') opt['fallback-model'].push(argv[++i]);
     else opt[a.slice(2)] = argv[++i];
   }
   const me = opt.me || process.env.SHADOW_ME;
@@ -62,6 +66,34 @@ if (isUniversal) {
           print(list.map(e => ({ key: nx.keyOf(e), title: e.title, app: nx.APP_LABEL[e.app], ...(e.directory ? { directory: e.directory } : {}), ...withSelection(e), ...(live[nx.keyOf(e)] ? { status: live[nx.keyOf(e)] } : {}) })));
         }
         break;
+      case 'missions': {
+        const { listMissions } = await import('./missions.mjs');
+        print(await listMissions());
+        break;
+      }
+      case 'mission': {
+        const { createMission, getMission, watchMission, listMissions, formatWatch, missionReceipt } = await import('./missions.mjs');
+        const sub = opt._[0];
+        if (sub === 'show') { print(await getMission(opt._[1])); break; }
+        if (sub === 'list') { print(await listMissions()); break; }
+        if (sub === 'watch') {
+          await watchMission(opt._[1], { timeoutMs: (Number(opt.timeout) || 300) * 1000 });
+          break;
+        }
+        const rec = await createMission({
+          task: opt._.join(' '), to: opt.to[0] || 'opencode', model: opt.model, agent: opt.agent, title: opt.title,
+          fallbackModels: opt['fallback-model'], directory: opt.directory, watch: Boolean(opt.watch), detach: !opt.watch,
+          onEvent: opt.watch ? r => process.stdout.write(`${formatWatch(r)}\n`) : null,
+        });
+        if (opt.watch) process.stdout.write(`${missionReceipt(rec)}\n`);
+        else print(rec);
+        break;
+      }
+      case 'mission-run': {
+        const { runMission } = await import('./missions.mjs');
+        await runMission(opt._[0]);
+        break;
+      }
       case 'doctor': {
         const { doctor } = await import('./doctor.mjs');
         process.exitCode = await doctor();
@@ -101,7 +133,8 @@ if (isUniversal) {
       }
     }
   } catch (e) {
-    print({ error: e.message, candidates: e.candidates });
+    print({ error: e.message, candidates: e.candidates,
+      ...(e.code ? { code: e.code } : {}), ...(e.mission_id ? { mission_id: e.mission_id } : {}) });
     process.exitCode = 1;
   }
 }

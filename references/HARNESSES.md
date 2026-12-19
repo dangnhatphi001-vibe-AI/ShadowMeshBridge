@@ -11,7 +11,7 @@ The universal installer must scan the current user's home directory and PATH fir
 | Claude Code | `~/.claude`, `~/.claude.json`, `claude` | `~/.claude.json` / settings | Hooks + skill |
 | Codex | `~/.codex`, `codex` | `~/.codex/config.toml` | Hooks + skill |
 | Antigravity | `~/.gemini/antigravity`, app install paths | Antigravity MCP config | Sidecar delivery |
-| OpenCode | `~/.config/opencode`, `opencode` | `opencode.json/jsonc` | Wake via CLI |
+| OpenCode | `~/.config/opencode`, `opencode` | `opencode.json/jsonc` | Wake via CLI; full-control: new-session missions, model/agent select |
 
 ## Tier 2: MCP config adapters to add
 
@@ -100,3 +100,21 @@ Routing a message is not enough: the sender must be able to request the model/ag
 - If a requested model/agent cannot be honored, delivery must say so explicitly (`model_applied: false`, reason) instead of silently running the session default.
 - `shadow_find` should report the session's current model/agent when the harness store exposes it.
 - A per-harness default may be configured, but an explicit per-message model always wins.
+
+## Capability levels
+
+Every harness is reported at one of three levels by `shadow scan`, `shadow doctor --all` and `shadow mission`:
+
+| Level | Requirements | What it means |
+|---|---|---|
+| `full-control` | Wake path + new-session path + per-message model select (`model: cli`) with the harness CLI on PATH | Shadow can wake, start a brand-new session and choose the model/agent (OpenCode with `opencode` available) |
+| `two-way-messaging` | Native MCP adapter, but at least one control is missing | Mail arrives and can be answered; the level line names what cannot be done (`wake`, `new session`, `model select`) |
+| `instructions-only` | No native MCP surface (Aider, `manual` harnesses) | Shadow can install instructions only; live tools and missions are unavailable |
+
+When the OpenCode CLI is absent the level drops to `two-way-messaging` and the report says `cannot wake, new session, model select`; messages fall back to the inbox and a mission fails before delivery with that reason. Capability is exposed on every `scanHarnesses`/`statusFor` result as `capabilityLevel` (`level`, `wake`, `new_session`, `model_select`, `missing`, `reason`), alongside the per-adapter `capabilities` (`model`/`agent`: `cli|config|session|none`).
+
+Mission requirements:
+
+- `shadow mission` always targets a **new** OpenCode session (`opencode run --model ... [--agent ...] <task>` with no `--session`), never an existing chat.
+- Model IDs are validated against the harness model list (`opencode models`) before any delivery; an invalid primary fails with exit code 1 and closest matches unless a valid `--fallback-model` is given.
+- Fallback models switch only on validation rejection or wake failure, and the switch is an explicit `model-fallback` event in the mission log.

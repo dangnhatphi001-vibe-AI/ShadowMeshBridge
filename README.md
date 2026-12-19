@@ -37,7 +37,7 @@ The installer finds Claude Code, Codex, Antigravity and OpenCode in your home fo
 The same repository includes a wider installer that scans your home folder, app-data locations, editor extension storage and PATH for every harness in [references/HARNESSES.md](references/HARNESSES.md):
 
 ```bash
-node scripts/shadow.mjs scan                    # list detected harnesses, config paths and status
+node scripts/shadow.mjs scan                    # list detected harnesses, config paths, capability level and status
 node scripts/shadow.mjs install --dry-run       # show exact files/keys that would change; writes nothing
 node scripts/shadow.mjs install --all           # install into every detected Tier 1/2 harness
 node scripts/shadow.mjs install cursor zed      # install selected harnesses only
@@ -93,6 +93,39 @@ You do not need to know chat titles. Tell any chat what outcome you want, for ex
 The agent uses `shadow_find` to discover the matching OpenCode chat by project directory, sends the assignment with `shadow_send`, waits for the ShadowMeshBridge reply, and reports back. You can also name a chat directly: "send this to the chat called *Release notes*" or "ask the Codex chat *API review* what it found". Agents read `SKILL.md` and use the six tools `shadow_send`, `shadow_reply`, `shadow_inbox`, `shadow_status`, `shadow_find` and `shadow_history`.
 
 `shadow_send` and the CLI also accept optional `model` and `agent` values (for example `node scripts/shadow.mjs send --to "Phiên OpenCode" --body "..." --model provider/model#variant --agent reviewer`). OpenCode passes `--model provider/model#variant` and `--agent <name>` to `opencode run` exactly. Other harnesses declare their capability (`cli`, `config`, `session` or `none`) and any unhonored request is reported explicitly as `model_applied: false` / `agent_applied: false` with a reason instead of silently using the session default. `shadow_find` reports the session's model/agent when the harness store exposes it.
+
+Every send now returns a visible **delivery receipt** (CLI and MCP): `message_id`, target app/title/directory, model requested/applied, agent requested/applied, the delivery path (`cli-wake`, `mcp`, `hook`, `sidecar`, `inbox` or `manual`) and a `watch` command. Nothing is sent silently.
+
+## Shadow Missions (v2.3)
+
+A mission sends one task to a **brand-new OpenCode session** (never reusing an old chat) and keeps a traceable record on disk under `data/missions/<id>.json`:
+
+```bash
+node scripts/shadow.mjs mission "run the test suite and fix failures" \
+  --to opencode --directory /path/to/project \
+  --model provider/model#variant --agent reviewer --title "Fix tests" \
+  --fallback-model provider/other-model --watch
+node scripts/shadow.mjs missions                  # list missions
+node scripts/shadow.mjs mission show <id>         # full record: target, session, model/agent, events, reply
+node scripts/shadow.mjs mission watch <id>        # live status; --timeout <seconds> stops waiting
+```
+
+- Before delivery Shadow validates the model against the harness model list (`opencode models`). An invalid model fails with exit code 1 and closest matches; no session is started. If the model list is unavailable the requested model is used and marked `validation: "unavailable"`.
+- `--fallback-model` (repeatable, MCP `fallback_model` string or array) is used **only** when validation rejects the primary or the wake fails; each switch appends a `model-fallback` event to the mission log and sets `model.fallback_used: true` with a reason.
+- Mission records track `id`, `created`/`updated`, target harness/session/title/directory, requested/applied model and agent, delivery path/method/attempts, every status transition (`created → queued → sending → delivered → replied`, or `failed`), and the target's reply as `reply`/`report` (delivered through the normal mailbox `shadow_reply(ref)` path).
+- MCP `shadow_send` accepts `new_session: true`, `title`, `model`, `agent` and `fallback_model`; it creates the same mission record and returns the same visible receipt plus `watch`.
+
+### Capability levels
+
+`shadow scan`, `shadow doctor --all` and missions report one level per harness:
+
+| Level | Meaning |
+|---|---|
+| `full-control` | wake + new session + per-message model select (OpenCode with its CLI on PATH) |
+| `two-way-messaging` | mail can be delivered and answered, but at least one of wake/new session/model select is unavailable (Claude, Codex, Antigravity, and Tier 2 harnesses) |
+| `instructions-only` | no native MCP surface; Shadow can only install instructions (Aider, manual harnesses) |
+
+The level line names what cannot be done (for example `cannot new session, model select` when the CLI is absent). A mission against a harness that cannot create a new session fails before delivery with the reason and a fix.
 
 ## Status and presence
 
@@ -152,10 +185,11 @@ Overrides when an app lives somewhere unusual: `SHADOW_CLAUDE_DIRS` (path list, 
 - `scripts/universal.mjs`: `scan`, `install`, `uninstall` and `doctor --all` command dispatcher.
 - `scripts/doctor.mjs`: read-only health check used by `install.mjs --doctor` and `shadow.mjs doctor`.
 - `scripts/shadow-core.mjs`: directory, mailboxes, message signing/loop guards, presence, delivery for each app.
+- `scripts/missions.mjs`: Shadow Missions (new OpenCode session routing, model preflight/fallback, mission records, receipts, watch/show).
 - `scripts/platform.mjs`: Windows/Linux/macOS paths and process lookups (including OpenCode paths).
-- `scripts/shadow-mcp.mjs`: MCP server (6 tools including `shadow_status`).
-- `scripts/shadow.mjs`: CLI (`send`, `reply`, `inbox`, `status`, `find`, `history`, `name`, `doctor`, `scan`, `install`, `uninstall`) and the hook and sidecar entry points.
-- `tests/`: isolated tests with fake chat stores, a fake OpenCode SQLite store/CLI and fixture homes (including Windows/macOS path fixtures), never touching real chats or configs: `npm test` (CI runs them on Windows, Linux and macOS).
+- `scripts/shadow-mcp.mjs`: MCP server (6 tools including `shadow_status`; `shadow_send` supports `new_session`).
+- `scripts/shadow.mjs`: CLI (`send`, `reply`, `inbox`, `status`, `find`, `history`, `name`, `mission`, `missions`, `doctor`, `scan`, `install`, `uninstall`) and the hook and sidecar entry points.
+- `tests/`: isolated tests with fake chat stores, a fake OpenCode SQLite store/CLI and fixture homes (including Windows/macOS path fixtures), never touching real chats or configs: `npm test` (CI runs them on Windows, Linux and macOS), including `tests/missiontest.mjs` for missions.
 
 ## Maintainer
 
