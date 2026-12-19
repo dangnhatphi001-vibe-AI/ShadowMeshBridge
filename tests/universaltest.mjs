@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  ROOT, MCP_PATH, NODE, HARNESSES, byId, capabilitiesFor, harnessPaths, makeContext,
+  ROOT, MCP_PATH, CLI_PATH, NODE, HARNESSES, byId, capabilitiesFor, harnessPaths, makeContext,
   displayPath, systemLauncherSpec, scanHarnesses, executeDoctorAll,
 } from '../scripts/harnesses.mjs';
 
@@ -29,7 +29,8 @@ const put = (p, data, mode) => {
   if (mode) fs.chmodSync(p, mode);
 };
 const fakeBin = name => {
-  put(path.join(bin, name), '#!/bin/sh\nexit 0\n', 0o755);
+  if (process.platform === 'win32') put(path.join(bin, `${name}.cmd`), '@echo off\r\nexit /b 0\r\n');
+  else put(path.join(bin, name), '#!/bin/sh\nexit 0\n', 0o755);
 };
 for (const name of ['claude', 'codex', 'opencode', 'cursor', 'code', 'copilot', 'windsurf', 'zed', 'kimi', 'auggie']) fakeBin(name);
 
@@ -51,6 +52,11 @@ const env = {
 for (const k of ['SHADOW_SYSTEM_BIN', 'SHADOW_OPENCODE_EXE', 'SHADOW_OPENCODE_DB', 'SHADOW_OPENCODE_CONFIG_DIR',
   'SHADOW_OPENCODE_DATA_DIR', 'SHADOW_OPENCODE_STATE_DIR', 'SHADOW_OPENCODE_CACHE_DIR', 'OPENCODE_DB', 'OPENCODE_CONFIG_DIR',
   'SHADOW_CLAUDE_DIRS', 'SHADOW_CODEX_INDEX', 'SHADOW_AGY_DIR', 'SHADOW_CODEX_EXE']) delete env[k];
+
+const fixtureCtx = makeContext({ platform: process.platform, env, home, node: NODE, mcp: MCP_PATH, cli: CLI_PATH });
+const configPath = (id, c = fixtureCtx) => byId(id).configFiles(c)[0];
+const vscodeMcp = configPath('vscode');
+const zedSettings = configPath('zed');
 
 const run = (args, extraEnv = {}) => {
   const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...env, ...extraEnv }, encoding: 'utf8', cwd: tmp });
@@ -94,10 +100,10 @@ put(f('.config', 'opencode', 'opencode.json'),
 put(f('.config', 'opencode', 'opencode.jsonc'), '// keep jsonc untouched\n{"theme":"other","mcp":{"servers":{"other2":{"type":"local","command":["z"]}}}}\n');
 // Tier 2 real
 put(f('.cursor', 'mcp.json'), '{\n  // cursor comment\n  "mcpServers": {\n    "other": { "command": "x", "args": [] }\n  }\n}\n');
-put(f('.config', 'Code', 'User', 'mcp.json'), { servers: { other: { type: 'stdio', command: 'x' } }, inputs: [] });
+put(vscodeMcp, { servers: { other: { type: 'stdio', command: 'x' } }, inputs: [] });
 put(f('.copilot', 'mcp-config.json'), { mcpServers: { other: { type: 'local', command: 'x', args: [] } } });
 put(f('.codeium', 'windsurf', 'mcp_config.json'), { mcpServers: { other: { command: 'x' } } });
-put(f('.config', 'zed', 'settings.json'), { theme: 'zed-theme', context_servers: { other: { source: 'custom', command: { path: 'x' } } } });
+put(zedSettings, { theme: 'zed-theme', context_servers: { other: { source: 'custom', command: { path: 'x' } } } });
 put(f('.cline', 'cline_mcp_settings.json'), { mcpServers: { other: { command: 'x' } } });
 put(f('.roo', 'mcp.json'), { mcpServers: { other: { command: 'x' } } });
 put(f('.config', 'kilo', 'kilo.jsonc'), '{\n  // kilo comment\n  "$schema": "x",\n  "mcp": {\n    "other": { "type": "local", "command": ["x"] },\n  },\n}\n');
@@ -118,7 +124,7 @@ const original = {
   kilo: fs.readFileSync(f('.config', 'kilo', 'kilo.jsonc'), 'utf8'),
   goose: fs.readFileSync(f('.config', 'goose', 'config.yaml'), 'utf8'),
   codex: fs.readFileSync(f('.codex', 'config.toml'), 'utf8'),
-  zed: fs.readFileSync(f('.config', 'zed', 'settings.json'), 'utf8'),
+  zed: fs.readFileSync(zedSettings, 'utf8'),
 };
 
 // --------------------------------------------------------------------------- capability declarations
@@ -295,7 +301,7 @@ check(fs.existsSync(f('.config', 'opencode', 'skills', 'shadow')), 'OpenCode ski
 
 // Tier 2 real adapters
 check(parseLoose(f('.cursor', 'mcp.json')).mcpServers.shadow?.args?.[0] === MCP_PATH, 'Cursor MCP server present');
-const vscode = parseLoose(f('.config', 'Code', 'User', 'mcp.json'));
+const vscode = parseLoose(vscodeMcp);
 check(vscode.servers.shadow?.type === 'stdio' && vscode.servers.shadow?.command === NODE
   && vscode.servers.shadow?.args?.[0] === MCP_PATH && vscode.servers.shadow?.env?.SHADOW_APP === 'vscode'
   && vscode.servers.other?.command === 'x' && Array.isArray(vscode.inputs), 'VS Code + Copilot servers.mcp installed preserving others');
@@ -305,7 +311,7 @@ check(copilot.mcpServers.shadow?.type === 'local' && copilot.mcpServers.shadow?.
 const windsurf = parseLoose(f('.codeium', 'windsurf', 'mcp_config.json'));
 check(windsurf.mcpServers.shadow?.env?.SHADOW_APP === 'windsurf' && windsurf.mcpServers.other?.command === 'x',
   'Windsurf mcpServers.shadow installed preserving others');
-const zed = parseLoose(f('.config', 'zed', 'settings.json'));
+const zed = parseLoose(zedSettings);
 check(zed.theme === 'zed-theme' && zed.context_servers.other?.source === 'custom'
   && zed.context_servers.shadow?.source === 'custom' && zed.context_servers.shadow?.command?.path === NODE
   && zed.context_servers.shadow?.command?.env?.SHADOW_APP === 'zed', 'Zed context_servers.shadow installed preserving others');
@@ -338,7 +344,7 @@ check(kiro.mcpServers.shadow?.env?.SHADOW_APP === 'kiro' && kiro.mcpServers.othe
   'Kiro mcpServers.shadow installed preserving others');
 // Tier 3
 const aider = fs.readFileSync(f('.aider', 'SHADOW.md'), 'utf8');
-check(aider.includes('<!-- BEGIN SHADOW -->') && aider.includes('Aider has no native MCP support') && aider.includes(CLI)
+check(aider.includes('<!-- BEGIN SHADOW -->') && aider.includes('Aider has no native MCP support') && aider.includes(CLI_PATH)
   && fs.readFileSync(f('.aider.conf.yml'), 'utf8') === 'model: gpt-5\n',
   'Aider instructions installed with explicit no-native-MCP note and config untouched');
 
@@ -351,7 +357,8 @@ check(fs.existsSync(f('.claude.json.bak-shadow')) && fs.readFileSync(f('.claude.
   && fs.existsSync(f('.config', 'goose', 'config.yaml.bak-shadow'))
   && fs.readFileSync(f('.config', 'goose', 'config.yaml.bak-shadow'), 'utf8') === original.goose
   && fs.existsSync(f('.codex', 'config.toml.bak-shadow'))
-  && fs.existsSync(f('.config', 'zed', 'settings.json.bak-shadow')),
+  && fs.existsSync(zedSettings + '.bak-shadow')
+  && fs.readFileSync(zedSettings + '.bak-shadow', 'utf8') === original.zed,
   'backups preserve pre-install content for rewritten JSON/JSONC/TOML/YAML files');
 check(!fs.existsSync(f('.aider', 'SHADOW.md.bak-shadow')) && !fs.existsSync(agyProject + '.bak-shadow'),
   'installer-generated own files are not backed up');
@@ -415,16 +422,15 @@ check(oc2raw.includes('// keep opencode comment') && oc2raw.includes('// other s
   && !oc2.mcp.servers.shadow && oc2.mcp.other?.type === 'local' && oc2.theme === 'x'
   && !fs.existsSync(f('.config', 'opencode', 'skills', 'shadow')),
   'uninstall removes OpenCode entry/skill link preserving comments and others');
-const cc = id => { const d = byId(id); const file = d.configFiles(makeContext({ platform: process.platform, env, home, node: NODE, mcp: MCP_PATH, cli: CLI })).find(p => fs.existsSync(p)); return file; };
-const vscode2 = parseLoose(cc('vscode'));
+const vscode2 = parseLoose(vscodeMcp);
 check(!vscode2.servers.shadow && vscode2.servers.other && Array.isArray(vscode2.inputs), 'VS Code shadow entry removed, others kept');
 for (const id of ['copilot', 'windsurf', 'cline', 'roo', 'qwen', 'kiro']) {
-  const p = parseLoose(cc(id));
+  const p = parseLoose(configPath(id));
   const obj = id === 'windsurf' ? parseLoose(f('.codeium', 'windsurf', 'mcp_config.json')) : p;
   const container = id === 'qwen' || id === 'copilot' || id === 'windsurf' || id === 'cline' || id === 'roo' || id === 'kiro' ? obj.mcpServers : null;
   check(container && !container.shadow && container.other, `${id} shadow entry removed, others kept`);
 }
-const zed2 = parseLoose(f('.config', 'zed', 'settings.json'));
+const zed2 = parseLoose(zedSettings);
 check(!zed2.context_servers.shadow && zed2.context_servers.other && zed2.theme === 'zed-theme', 'Zed shadow entry removed, others kept');
 const kilo2raw = fs.readFileSync(f('.config', 'kilo', 'kilo.jsonc'), 'utf8');
 const kilo2 = parseLoose(f('.config', 'kilo', 'kilo.jsonc'));
@@ -458,24 +464,29 @@ check(run(['uninstall', 'cursor']).status === 0 && parseLoose(f('.cursor', 'mcp.
 // --------------------------------------------------------------------------- system launcher + cross-platform spec
 const sysDir = path.join(tmp, 'sysbin');
 const sysEnv = { SHADOW_SYSTEM_BIN: sysDir };
+const sysFile = path.join(sysDir, process.platform === 'win32' ? 'shadow.cmd' : 'shadow');
+const oldLauncher = process.platform === 'win32' ? '@echo off\r\necho old launcher\r\n' : '#!/bin/sh\necho old launcher\n';
 const snapBeforeSystem = snapshot(home);
 const sysDry = run(['install', '--system', '--dry-run'], sysEnv);
 check(sysDry.status === 0 && sysDry.out.includes('would install the shadow launcher')
-  && !fs.existsSync(path.join(sysDir, 'shadow')) && sameSnapshot(snapBeforeSystem, snapshot(home)),
+  && !fs.existsSync(sysFile) && sameSnapshot(snapBeforeSystem, snapshot(home)),
   'install --system --dry-run writes nothing');
-put(path.join(sysDir, 'shadow'), '#!/bin/sh\necho old launcher\n', 0o755);
+put(sysFile, oldLauncher, process.platform === 'win32' ? undefined : 0o755);
 const sys = run(['install', '--system'], sysEnv);
+const sysContent = fs.readFileSync(sysFile, 'utf8');
+const expectedLauncher = systemLauncherSpec({ platform: process.platform, env: { SHADOW_SYSTEM_BIN: sysDir }, node: NODE, cli: CLI_PATH });
 check(sys.status === 0 && sys.out.includes('installed shadow launcher')
-  && fs.readFileSync(path.join(sysDir, 'shadow'), 'utf8').startsWith('#!/bin/sh')
-  && fs.readFileSync(path.join(sysDir, 'shadow'), 'utf8').includes(CLI)
-  && fs.existsSync(path.join(sysDir, 'shadow.bak-shadow'))
-  && fs.readFileSync(path.join(sysDir, 'shadow.bak-shadow'), 'utf8') === '#!/bin/sh\necho old launcher\n'
-  && fs.statSync(path.join(sysDir, 'shadow')).mode & 0o111,
+  && sysContent === expectedLauncher.content
+  && (process.platform === 'win32'
+    ? sysContent.startsWith('@echo off\r\n') && sysContent.includes(`"${NODE}"`) && sysContent.includes(`"${CLI_PATH}"`)
+    : sysContent.startsWith('#!/bin/sh') && (fs.statSync(sysFile).mode & 0o111))
+  && fs.existsSync(`${sysFile}.bak-shadow`)
+  && fs.readFileSync(`${sysFile}.bak-shadow`, 'utf8') === oldLauncher,
   'install --system installs only the launcher, backs up an existing one and makes it executable');
 check(sameSnapshot(snapBeforeSystem, snapshot(home)), 'install --system never rewrites harness configs in the home directory');
 const sys2 = run(['install', '--system'], sysEnv);
 check(sys2.status === 0 && sys2.out.includes('already installed')
-  && fs.readFileSync(path.join(sysDir, 'shadow.bak-shadow'), 'utf8') === '#!/bin/sh\necho old launcher\n',
+  && fs.readFileSync(`${sysFile}.bak-shadow`, 'utf8') === oldLauncher,
   'install --system is idempotent and keeps its backup once');
 check(run(['install', '--system', '--all']).status === 1 && /cannot be combined/.test(run(['install', '--system', '--all']).out),
   'install --system rejects --all');
@@ -502,11 +513,14 @@ const badEnv = {
   SHADOW_AGY_EXE: path.join(tmp, 'no-such-antigravity-language-server'),
 };
 fs.mkdirSync(path.join(badHome, 'bin'), { recursive: true });
+const badCtx = makeContext({ platform: process.platform, env: badEnv, home: badHome, node: NODE, mcp: MCP_PATH, cli: CLI_PATH });
+const badZed = configPath('zed', badCtx);
 const bput = (rel, data) => { const p = path.join(badHome, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); return p; };
 const badCursor = bput('.cursor/mcp.json', '{broken');
 const badKilo = bput('.config/kilo/kilo.jsonc', '{\n  // comment\n  "mcp": { broken\n');
 const badClaude = bput('.claude.json', JSON.stringify([1, 2]));
-bput('.config/zed/settings.json', '{\n  "theme": "ok"\n}\n');
+fs.mkdirSync(path.dirname(badZed), { recursive: true });
+fs.writeFileSync(badZed, '{\n  "theme": "ok"\n}\n');
 const badRun = args => { const r = spawnSync(process.execPath, [CLI, ...args], { env: badEnv, encoding: 'utf8', cwd: tmp }); return { status: r.status, out: `${r.stdout || ''}${r.stderr || ''}` }; };
 const badScan = badRun(['scan']);
 check(badScan.status === 0 && badScan.out.includes('Cursor (cursor)') && badScan.out.includes('config error')
@@ -518,7 +532,7 @@ check(badInst.status === 1 && /fix: repair or restore/.test(badInst.out)
   && fs.readFileSync(badCursor, 'utf8') === '{broken' && fs.readFileSync(badKilo, 'utf8').includes('// comment')
   && fs.existsSync(badCursor + '.bak-shadow') === false && fs.existsSync(badKilo + '.bak-shadow') === false,
   'install refuses to overwrite corrupt configs and writes no backups for them');
-check(parseLoose(path.join(badHome, '.config', 'zed', 'settings.json')).context_servers?.shadow?.command?.env?.SHADOW_APP === 'zed',
+check(parseLoose(badZed).context_servers?.shadow?.command?.env?.SHADOW_APP === 'zed',
   'install --all still applies to healthy harnesses when another config is corrupt');
 const badDoc = badRun(['doctor', '--all']);
 check(badDoc.status === 1 && badDoc.out.includes('✗ Cursor (cursor): config error')
