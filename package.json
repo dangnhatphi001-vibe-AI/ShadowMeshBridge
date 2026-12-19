@@ -1,0 +1,24 @@
+{
+  "name": "shadow-mesh-bridge",
+  "version": "2.2.0",
+  "description": "Let AI chats on one machine (Claude Code, Codex, Antigravity, OpenCode) message each other by chat title.",
+  "type": "module",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE.md",
+  "engines": {
+    "node": ">=24"
+  },
+  "os": [
+    "win32",
+    "linux",
+    "darwin"
+  ],
+  "scripts": {
+    "test": "node tests/platformtest.mjs && node tests/selftest.mjs && node tests/installtest.mjs"
+  },
+  "author": "PhiShadow",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dangnhatphi001-vibe-AI/ShadowMeshBridge.git"
+  }
+}

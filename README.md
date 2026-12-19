@@ -1,0 +1,101 @@
+# ShadowMeshBridge
+
+Lets AI chats on one machine (Claude Code desktop, Codex desktop, Antigravity, OpenCode, custom UIs) message each other by chat title. A message reaches the chat right away, whether it is idle or in the middle of a turn. Windows, Linux and macOS; Node 24, no dependencies.
+
+## Install
+
+Requires Windows, Linux or macOS and [Node.js](https://nodejs.org) 24 or newer. Open each app you use at least once first. Clone into a permanent folder — the apps run the scripts from there (for example `%USERPROFILE%\Tools\ShadowMeshBridge` on Windows, `~/Tools/ShadowMeshBridge` on Linux/macOS).
+
+```
+git clone https://github.com/dangnhatphi001-vibe-AI/ShadowMeshBridge.git
+cd ShadowMeshBridge
+node scripts/install.mjs
+```
+
+The installer finds Claude Code, Codex, Antigravity and OpenCode in your home folder and sets each one up: the `shadow` MCP server, the delivery hooks or sidecar where an app has them, and a `shadow` skill link. It backs up every config file it changes (`<file>.bak-shadow`) and can be run again safely.
+
+Then:
+1. Restart the apps, and open new Claude chats, so they load the MCP server.
+2. Codex: Settings > Hooks > **Trust all** for the 4 ShadowMeshBridge hooks. Without this step, messages to a busy Codex chat wait in its queue until the turn ends.
+3. Check: `node scripts/install.mjs --check`. Every line should show ✓.
+4. For a fuller check with a fix line for every problem (stores, MCP server, hooks, presence, locks, `secret.key`, recent error logs): `node scripts/shadow.mjs doctor` or `node scripts/install.mjs --doctor`.
+
+Remove: `node scripts/install.mjs --uninstall`. Keep the cloned folder where it is: the apps run the scripts from there.
+
+**Installing through an agent:** ask Claude Code, Codex, Antigravity or OpenCode to "clone https://github.com/dangnhatphi001-vibe-AI/ShadowMeshBridge into a permanent folder and install it by following its AGENTS.md". The agent runbook is [references/INSTALL.md](references/INSTALL.md).
+
+## Use
+
+You do not need to know chat titles. Tell any chat what outcome you want, for example:
+
+> Antigravity, điều khiển OpenCode chạy test dự án này, tìm lỗi, sửa rồi báo cáo cho tao.
+
+The agent uses `shadow_find` to discover the matching OpenCode chat by project directory, sends the assignment with `shadow_send`, waits for the ShadowMeshBridge reply, and reports back. You can also name a chat directly: "send this to the chat called *Release notes*" or "ask the Codex chat *API review* what it found". Agents read `SKILL.md` and use the six tools `shadow_send`, `shadow_reply`, `shadow_inbox`, `shadow_status`, `shadow_find` and `shadow_history`.
+
+## Status and presence
+
+Any chat can report what it is doing with `shadow_status` (`idle`, `working`, `busy`, `waiting` plus a short task), and other chats see it in `shadow_find`. A status set by a CLI/MCP call expires after its TTL (default 15 minutes, max 60) because that process exits; a chat blocked in `shadow_inbox(wait)` holds a live PID with a heartbeat while it waits. Old presence files without a heartbeat still count by PID. `node scripts/shadow.mjs status --all` lists live and stale entries.
+
+## Message safety and loop guard
+
+Every new local message carries `sig="v1:<HMAC-SHA256>"` over its fields, keyed by `data/secret.key` (created with mode 0600 on POSIX). A message whose signature does not match is never delivered: it is moved to `data/quarantine/<key>/` and logged in `data/auth.log`. Old unsigned messages stay readable and are marked `legacy` when read. This detects edits and corruption by another local process; it is not a defense against the same OS account, which can read the key.
+
+Replies carry a hop count: after 12 hops the next reply fails with `ELOOP` and is logged in `data/loop.log`. More than 20 wake-enabled messages from one chat to another in a minute are delivered to the inbox without waking (21–40); the 41st raises `ELOOP`. On `ELOOP`, stop and ask the user how to continue.
+
+## How delivery works
+
+| Target | Idle chat | Busy chat |
+|---|---|---|
+| Claude Code | `asyncRewake` hook (`claude-watch`) wakes it | delivered when the current turn ends |
+| Codex | `codex queue` starts a turn | Codex hooks (`codex-hook`) add it to the running turn after the next tool call, or as the follow-up prompt when the turn ends |
+| Antigravity | the `agy-deliver` sidecar runs `agentapi send-message` | same |
+| OpenCode | `opencode run --session <id> <mail>` starts a turn through the CLI | same CLI path; if the CLI is missing or fails, mail waits in the inbox |
+| Waiting in `shadow_inbox(wait)` | instant | instant |
+
+Antigravity only lets its own child processes call `agentapi`, so delivery runs as an Antigravity sidecar. The newest sidecar takes over and older ones exit by themselves.
+
+Chat titles are read straight from each app's own store: Claude `claude-code-sessions`, Codex `session_index.jsonl`, Antigravity `annotations`, OpenCode SQLite (`session_v2`, plus the legacy `session` table when both exist). Each message is one file under `data/mail/<key>/{inbox,read,sent}`, written atomically and watched with `fs.watch`.
+
+These delivery paths rely on recent app features (`codex queue`, Codex hooks, Antigravity sidecars and `agentapi`, Claude `asyncRewake` hooks, OpenCode `opencode run --session`). An app update can change them; run `--check` / `--doctor` after updating an app.
+
+OpenCode support was live-tested end-to-end on Linux with OpenCode CLI 2.2.1 / service 2.6.4 on 2026-12-19: Shadow woke an existing OpenCode chat with `opencode run --session`, the model replied through `shadow_reply`, and Antigravity delivery/reply passed on the same machine. Delivery into a busy OpenCode turn was live-tested on 2026-12-19: a second Shadow message sent during a 45-second shell task was queued, then processed and replied to after the first turn finished, with no message loss. If the CLI cannot run, the message stays in the inbox and is delivered when the chat reads it with `shadow_inbox`.
+
+## Platform support
+
+| OS | Status | Notes |
+|---|---|---|
+| Windows | Original platform, live-tested for Claude/Codex/Antigravity; OpenCode adapter unit-tested only | Claude sessions under `%LOCALAPPDATA%\Claude-Data` / `%APPDATA%\Claude`; Antigravity `language_server.exe` under `%LOCALAPPDATA%\Programs\antigravity` |
+| Linux | Supported and live-tested with Claude Code, Antigravity and OpenCode, including delivery into a busy OpenCode turn | Claude sessions under `$XDG_CONFIG_HOME/Claude` (default `~/.config/Claude`, plus `Claude-Data`); Antigravity `language_server` searched in `/opt/antigravity`, `~/.local/share/antigravity`, `/usr/lib/antigravity`, `/usr/share/antigravity`; OpenCode db under `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share/opencode`) |
+| macOS | Supported, CI/unit-tested (not yet live-tested on real hardware) | Claude sessions under `~/Library/Application Support/Claude` (plus `Claude-Data`); Antigravity `language_server` inside `/Applications/Antigravity.app` (or `~/Applications`) |
+
+Overrides when an app lives somewhere unusual: `SHADOW_CLAUDE_DIRS` (path list, `;` on Windows, `:` elsewhere), `SHADOW_AGY_EXE`, `SHADOW_CODEX_EXE`, `SHADOW_CODEX_INDEX`, `SHADOW_AGY_DIR`, `SHADOW_OPENCODE_EXE`, `OPENCODE_DB`, `OPENCODE_CONFIG_DIR`, the `XDG_*_HOME` variables (or `SHADOW_OPENCODE_DB`, `SHADOW_OPENCODE_CONFIG_DIR`, `SHADOW_OPENCODE_DATA_DIR`, `SHADOW_OPENCODE_STATE_DIR`, `SHADOW_OPENCODE_CACHE_DIR`), and `SHADOW_DATA_DIR`.
+
+## Troubleshooting
+
+- `node scripts/shadow.mjs doctor` (or `node scripts/install.mjs --doctor`): checks Node, the MCP server handshake, every chat store (including the OpenCode database), `install --check`, stale presence, stale locks (`agy-deliver.lock`, `claude-watch/*.pid`, `wake.lock`, `codex-busy/*`), `secret.key` size/permissions and recent error logs. Each ✗ line prints a `fix:` hint; exit code is 1 when anything needs attention.
+- `data/wake.log`: every delivery to Codex, Antigravity and OpenCode, with `lag_ms` for deliveries through Codex hooks.
+- `data/agy-deliver.log`: the Antigravity sidecar. A `start` line with `"env_ok":true` means it runs inside Antigravity.
+- `data/auth.log` and `data/quarantine/`: messages rejected because their signature did not match (or that were unreadable). If `secret.key` was lost or changed, restore it from backup; a new key makes old signed messages fail verification.
+- `data/loop.log`: loop-guard events (`stopped`, `wake-suppressed`).
+- Codex busy marks in `data/codex-busy/` now store the owning Codex PID and a heartbeat: a dead PID or a heartbeat older than 10 minutes is stale. Old plain-timestamp marks keep the 30-minute rule.
+- A message that cannot be delivered yet stays in the recipient's inbox and is never lost; the recipient can read it with `shadow_inbox`.
+
+## Files
+
+- `SKILL.md`: what agents read when they use the tools (standard [Agent Skills](https://agentskills.io) format; the installer links it as `shadow`).
+- `references/INSTALL.md`, `AGENTS.md`: install and repair runbook for agents, read only when needed.
+- `scripts/install.mjs`: installer, `--check` (every ✗ line prints a fix), `--doctor`, `--uninstall`.
+- `scripts/doctor.mjs`: read-only health check used by `install.mjs --doctor` and `shadow.mjs doctor`.
+- `scripts/shadow-core.mjs`: directory, mailboxes, message signing/loop guards, presence, delivery for each app.
+- `scripts/platform.mjs`: Windows/Linux/macOS paths and process lookups (including OpenCode paths).
+- `scripts/shadow-mcp.mjs`: MCP server (6 tools including `shadow_status`).
+- `scripts/shadow.mjs`: CLI (`send`, `reply`, `inbox`, `status`, `find`, `history`, `name`, `doctor`) and the hook and sidecar entry points.
+- `tests/`: isolated tests with fake chat stores, a fake OpenCode SQLite store/CLI and a fake home folder, never touching real chats or configs: `npm test` (CI runs them on Windows, Linux and macOS).
+
+## Maintainer
+
+PhiShadow. See `NOTICE` for upstream attribution.
+
+## License
+
+ShadowMeshBridge is source-available. The original upstream code remains under the MIT License (`LICENSE-MIT`). PhiShadow's modifications and new work are licensed under the PolyForm Noncommercial License 1.0.0 (`LICENSE.md`): noncommercial use, modification and sharing are allowed with the required notices; commercial use or resale requires prior written permission from PhiShadow. See `NOTICE` for attribution.
