@@ -89,3 +89,14 @@ Rules:
 - Never run as root to edit a normal user's home. If `--system` is used, only install the launcher/command; per-user harness config remains per-user.
 - Unknown or unverified harness config format: report `manual` with the exact stdio command to paste; do not corrupt config by guessing.
 - Every adapter needs unit tests with fixture homes for Windows, Linux and macOS path shapes.
+
+## Model and agent selection
+
+Routing a message is not enough: the sender must be able to request the model/agent that should execute the work when the harness supports it.
+
+- `shadow_send` and the CLI accept optional `model` and `agent` fields.
+- OpenCode wake supports `--model provider/model#variant` and `--agent <name>`; pass them through exactly.
+- Other harnesses declare capability in their adapter: `model: cli|config|session|none`, `agent: cli|config|session|none`.
+- If a requested model/agent cannot be honored, delivery must say so explicitly (`model_applied: false`, reason) instead of silently running the session default.
+- `shadow_find` should report the session's current model/agent when the harness store exposes it.
+- A per-harness default may be configured, but an explicit per-message model always wins.

@@ -30,3 +30,5 @@ Requirements:
 10. Update README and references/INSTALL.md with the new commands and supported harness table.
 11. Do not publish, push, or install into the real home directory. Work only in the repository and test fixtures.
 12. When done, report: files changed, harnesses with real adapters, harnesses reported manual, test count and exact commands run.
+
+13. Add model/agent selection to message routing: `shadow_send` and CLI accept optional `model` and `agent`. For OpenCode, pass `--model provider/model#variant` and `--agent <name>` to the wake command. For every harness adapter declare whether model/agent selection is supported via CLI, config, session, or not at all. If a requested model/agent cannot be honored, report `model_applied: false` with a reason instead of silently using the session default. Add tests for pass-through and unsupported-model reporting.
