@@ -6,15 +6,60 @@ Read this only to install, repair or remove Shadow. Run every command from the r
 
 - `node --version` must print v24 or newer. If Node is missing or older, ask the user before installing it (Windows: `winget install OpenJS.NodeJS`; macOS: `brew install node`; Linux: the distro package or nodejs.org).
 - The repository must live in a permanent folder: the apps run the scripts from there. Never install from Temp, Downloads or an archive you will delete. If the user named no folder, ask, or suggest `%USERPROFILE%\Tools\Shadow` (Windows) or `~/Tools/Shadow` (Linux/macOS).
-- The installer writes to `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.gemini` and the OpenCode config (`~/.config/opencode/opencode.json` by default, or `$XDG_CONFIG_HOME/opencode` / `$OPENCODE_CONFIG_DIR`). If your sandbox blocks writes there, ask the user to approve the command.
+- The installers write to detected harness configs under the user's home/app-data folders (for example `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.gemini`, `~/.config/opencode/opencode.json` or `$XDG_CONFIG_HOME/opencode`, `~/.cursor/mcp.json`, VS Code/Cline/Roo/Zed/Kilo/Crush/Goose/Kiro/Gemini/Qwen/Copilot/Windsurf configs, and `~/.aider/SHADOW.md`). If your sandbox blocks writes there, ask the user to approve the command. Run `node scripts/shadow.mjs scan` first to see exactly which config files were detected; `scan` and `install --dry-run` write nothing.
 
 ## 2. Install
+
+Universal installer for every harness in `references/HARNESSES.md`:
+
+```
+node scripts/shadow.mjs scan                    # read-only: detected harnesses, config paths, status
+node scripts/shadow.mjs install --dry-run       # read-only: exact files/keys that would change
+node scripts/shadow.mjs install --all           # every detected Tier 1/2 harness
+node scripts/shadow.mjs install cursor zed      # selected harnesses only
+node scripts/shadow.mjs doctor --all            # verify every detected harness
+```
+
+Normal installs never need root/admin. `node scripts/shadow.mjs install --system` is only for installing the `shadow` launcher into `/usr/local/bin/shadow` (Windows: `%ProgramData%\ShadowMeshBridge\bin\shadow.cmd`; override with `SHADOW_SYSTEM_BIN`) and never edits any user's harness config. Requires admin/root only if that bin folder is not writable.
+
+Rules the universal installer follows:
+- Never runs as root for normal installs; `--system` installs only the launcher.
+- Preserves existing keys, comments where the format allows it, formatting style and other MCP servers.
+- Backs up each changed file once as `<file>.bak-shadow`; writes are atomic (temp file + rename) and idempotent.
+- For vendor formats not documented precisely, reports `manual` with the exact stdio command and writes nothing to that vendor's config.
+- `uninstall --all` removes only Shadow entries and skill links created by this installer; `data/`, the repository and `.bak-shadow` backups stay.
+
+Supported harnesses:
+
+| Harness | Mode | Config / action |
+|---|---|---|
+| Claude Code | Real (Tier 1) | `~/.claude.json`, `~/.claude/settings.json` hooks, skill link |
+| Codex | Real (Tier 1) | `~/.codex/config.toml`, `~/.codex/hooks.json`, skill link |
+| Antigravity | Real (Tier 1) | `~/.gemini/config/mcp_config.json`, sidecar config/project, skill link |
+| OpenCode | Real (Tier 1) | `opencode.json` `mcp.servers.shadow`, skill link; wake via `opencode run --session` |
+| Cursor | Real (Tier 2) | `~/.cursor/mcp.json` (`mcpServers`) |
+| VS Code + GitHub Copilot | Real (Tier 2) | User `mcp.json` (`servers`) |
+| GitHub Copilot CLI | Real (Tier 2) | `~/.copilot/mcp-config.json` (`mcpServers`) |
+| Windsurf / Devin Desktop | Real (Tier 2) | `mcp_config.json` (`mcpServers`) |
+| Zed | Real (Tier 2) | `settings.json` (`context_servers`) |
+| Cline | Real (Tier 2) | `cline_mcp_settings.json` (`mcpServers`) |
+| Roo Code | Real (Tier 2) | `.roo/mcp.json` / extension `mcp_settings.json` (`mcpServers`) |
+| Kilo Code | Real (Tier 2) | `~/.config/kilo/kilo.jsonc` (`mcp`, OpenCode shape) |
+| Gemini CLI | Real (Tier 2) | `~/.gemini/settings.json` (`mcpServers`) |
+| Qwen Code | Real (Tier 2) | `~/.qwen/settings.json` (`mcpServers`) |
+| Crush | Real (Tier 2) | `~/.config/crush/crush.json` (`mcp`) |
+| Goose | Real (Tier 2) | `~/.config/goose/config.yaml` (`extensions`) |
+| Kiro | Real (Tier 2) | `~/.kiro/settings/mcp.json` (`mcpServers`) |
+| Aider | Instructions only (Tier 3) | `~/.aider/SHADOW.md`; report that live Shadow tools are unavailable (no native MCP) |
+| Continue, Kimi Code CLI, Amp, Trae, Augment / Auggie, Factory Droid, Warp, Junie, JetBrains AI Assistant, Android Studio Gemini, Visual Studio, Qoder, CodeBuddy / CodeBuddy Code, Grok Build, Mistral Vibe, Tabnine, Amazon Q Developer, GitLab Duo CLI, Rovo Dev CLI, Devin CLI / Local, OpenHands, Pi / Oh My Pi, Pochi, MiniMax Code, IBM Bob Shell / IDE, Sourcegraph Cody, Baidu Comate, Qwen Lingma | Manual | Report exact stdio MCP command `{"command":"<node>","args":["<repo>/scripts/shadow-mcp.mjs"],"env":{"SHADOW_APP":"<id>"}}`; ask the user to paste it in the harness UI/config. Never guess-write. |
+
+Legacy Tier 1-only installer (still supported):
 
 ```
 node scripts/install.mjs
 ```
 
-It sets up every app it finds (Claude Code, Codex, Antigravity, OpenCode), backs up each config file once as `<file>.bak-shadow`, and is safe to run again. For OpenCode it writes the MCP server under `mcp.servers.shadow` in `opencode.json` (removing an older flat `mcp.shadow` entry) and leaves `opencode.jsonc` untouched. No OpenCode hook is installed: waking an idle OpenCode chat uses its CLI (`opencode run --session <id> <mail>`), and if the CLI is missing or fails the message stays in the inbox.
+It sets up every app it finds (Claude Code, Codex, Antigravity, OpenCode), backs up each config file once as `<file>.bak-shadow`, and is safe to run again. For OpenCode it writes the MCP server under `mcp.servers.shadow` in `opencode.json` (removing an older flat `mcp.shadow` entry) and leaves `opencode.jsonc` untouched. No OpenCode hook is installed: waking an idle OpenCode chat uses its CLI (`opencode run --session <id> <mail>`), and if the CLI is missing or fails the message stays in the inbox. The universal installer uses the same OpenCode config path and also preserves JSONC comments.
 
 ## 3. Steps only the user can do
 
@@ -27,9 +72,14 @@ Tell the user exactly this:
 ```
 node scripts/install.mjs --check
 node scripts/shadow.mjs doctor
+node scripts/shadow.mjs doctor --all
 ```
 
-Every line of `--check` must show ✓. Each ✗ line prints a `fix:` line under it. Apply the fix, then run `--check` again. Items that only the user can fix (Codex hook trust, restarting an app) go back to the user. Do not edit app config files by hand.
+Every line of `--check` must show ✓. Each ✗ line prints a `fix:` line under it. Apply the fix, then run `--check` or `doctor --all` again. Items that only the user can fix (Codex hook trust, restarting an app, `manual` paste-in commands) go back to the user. Do not edit app config files by hand.
+
+`node scripts/shadow.mjs doctor --all` reports every detected harness, including manual harnesses with their exact paste command and fix line, and exits 1 when a real adapter or Aider check needs attention. `scan` and `doctor --all` are read-only.
+
+If the user asks to steer which model/agent runs an assignment: `shadow_send` and `node scripts/shadow.mjs send` accept optional `--model` and `--agent` (MCP arguments `model` and `agent`). OpenCode passes `--model provider/model#variant` and `--agent <name>` to `opencode run` exactly. Other harnesses report `model_applied: false` / `agent_applied: false` with a reason when the request cannot be honored; `shadow_find` shows the session's model/agent when the store exposes it.
 
 `--doctor` (also `node scripts/install.mjs --doctor`) runs the full health check and exits 1 if anything needs attention: Node/platform, MCP handshake, chat stores (including the OpenCode SQLite database), `install --check`, stale presence, stale locks (`agy-deliver.lock`, `claude-watch/*.pid`, `wake.lock`, `codex-busy/*`), `secret.key` size/permissions and recent error logs. Every ✗ prints a `fix:` hint.
 
@@ -58,7 +108,8 @@ Report the exact `--check` / `--doctor` output to the user.
 ## Remove
 
 ```
-node scripts/install.mjs --uninstall
+node scripts/shadow.mjs uninstall --all          # universal installer (add --dry-run to preview)
+node scripts/install.mjs --uninstall             # legacy Tier 1 installer
 ```
 
-It removes only what the installer added (including both the new `mcp.servers.shadow` and any legacy flat `mcp.shadow` OpenCode entry). The repository folder and its `data/` stay; delete them yourself only if the user asks.
+`uninstall --all` removes only Shadow entries, generated Aider instructions and skill links created by this installer (including legacy entries); it stops with a fix line instead of touching corrupt configs. The repository folder, `data/` and `.bak-shadow` backups stay; delete them yourself only if the user asks. A system launcher installed with `--system` is no longer needed after uninstall; the user can delete it manually if desired.

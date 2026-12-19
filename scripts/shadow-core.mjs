@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { agyExeCandidates, baseName, claudeSessionDirs, codexExeName, findOnPath, isWindows,
   opencodePaths, parseProcStatusPpid, parsePsPidComm, parsePsPpidComm, splitPathList } from './platform.mjs';
+import { capabilitiesFor } from './harnesses.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, 'shadow.mjs');
@@ -172,8 +173,10 @@ async function getSecret() {
   } finally { await fsp.unlink(tmp).catch(() => {}); }
 }
 function msgDigest(m, secret) {
+  // Model/agent selection is signed only when present, so older signatures stay valid.
+  const selection = (m.model || m.agent) ? [m.model || '', m.agent || ''] : [];
   const payload = JSON.stringify([1, m.id, m.at, m.from?.key, m.from?.app, m.from?.title,
-    m.to?.key, m.to?.app, m.to?.title, m.hops || 0, m.body]);
+    m.to?.key, m.to?.app, m.to?.title, m.hops || 0, m.body, ...selection]);
   return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }
 function verifyMessage(m, secret) {
@@ -215,6 +218,21 @@ async function bumpWakeBudget(fromKey, toKey) {
 // ---------------------------------------------------------------- directory
 // Chat titles straight from each app's own store, cached per file mtime.
 const fileCache = new Map();
+const strOr = v => (typeof v === 'string' && v.trim() ? v.trim() : '');
+const sessionModel = v => {
+  const s = strOr(v);
+  if (!s) return '';
+  if (s.startsWith('{')) {
+    try {
+      const o = JSON.parse(s);
+      const p = strOr(o.providerID) || strOr(o.provider) || strOr(o.providerId);
+      const m = strOr(o.modelID) || strOr(o.model) || strOr(o.id);
+      if (p && m) return `${p}/${m}`;
+      if (m) return m;
+    } catch { /* plain string */ }
+  }
+  return s;
+};
 async function cachedParse(file, parse) {
   const st = await fsp.stat(file).catch(() => null);
   if (!st) return [];
@@ -240,8 +258,11 @@ async function scanClaude() {
   return (await Promise.all(files.map(f => cachedParse(f, raw => {
     const d = JSON.parse(raw);
     const prior = (d.priorCliSessionIds || []).map(x => typeof x === 'string' ? x : x?.id || x?.sessionId);
+    const model = strOr(d.model) || strOr(d.model_name);
+    const agent = strOr(d.agent) || strOr(d.agent_name);
     return d.sessionId ? [{ app: 'claude', id: d.sessionId, title: d.title || '', archived: Boolean(d.isArchived),
-      active: Number(d.lastActivityAt) || 0, cli: [d.cliSessionId, d.lastAssistantCliSessionId, ...prior].filter(Boolean) }] : [];
+      active: Number(d.lastActivityAt) || 0, cli: [d.cliSessionId, d.lastAssistantCliSessionId, ...prior].filter(Boolean),
+      ...(model ? { model } : {}), ...(agent ? { agent } : {}) }] : [];
   })))).flat();
 }
 const scanCodex = () => cachedParse(SOURCES.codex, raw => {
@@ -249,7 +270,13 @@ const scanCodex = () => cachedParse(SOURCES.codex, raw => {
   for (const line of raw.split('\n')) {
     try {
       const r = JSON.parse(line);
-      if (r.id) byId.set(r.id, { app: 'codex', id: r.id, title: r.thread_name || byId.get(r.id)?.title || '', active: Date.parse(r.updated_at) || 0 });
+      if (r.id) {
+        const cur = byId.get(r.id);
+        const model = strOr(r.model) || strOr(r.model_name) || cur?.model;
+        const agent = strOr(r.agent) || strOr(r.agent_name) || cur?.agent;
+        byId.set(r.id, { app: 'codex', id: r.id, title: r.thread_name || cur?.title || '', active: Date.parse(r.updated_at) || 0,
+          ...(model ? { model } : {}), ...(agent ? { agent } : {}) });
+      }
     } catch { /* blank or partial line */ }
   }
   return [...byId.values()];
@@ -290,14 +317,21 @@ async function scanOpenCode() {
       const cols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(r => r.name));
       if (!cols.has('id')) continue;
       const col = (name, alias = name, fallback = 'NULL') => (cols.has(name) ? `"${name}" AS "${alias}"` : `${fallback} AS "${alias}"`);
+      const modelCol = ['model', 'model_id', 'modelID', 'model_name'].find(n => cols.has(n));
+      const agentCol = ['agent', 'agent_name', 'agentName'].find(n => cols.has(n));
       const rows = db.prepare(`SELECT ${[
         col('id'), col('title', 'title', "''"), col('time_updated', 'time_updated', cols.has('time_created') ? '"time_created"' : '0'),
         col('time_archived'), col('parent_id'), col('directory', 'directory', "''"),
+        modelCol ? `"${modelCol}" AS "model"` : 'NULL AS "model"',
+        agentCol ? `"${agentCol}" AS "agent"` : 'NULL AS "agent"',
       ].join(', ')} FROM "${table}"`).all();
       for (const r of rows) {
         if (!r.id) continue;
+        const model = sessionModel(r.model);
+        const agent = strOr(r.agent);
         const e = { app: 'opencode', id: String(r.id), title: String(r.title || ''), active: msTime(r.time_updated),
-          archived: Boolean(r.time_archived), directory: String(r.directory || ''), parent: r.parent_id ? String(r.parent_id) : null };
+          archived: Boolean(r.time_archived), directory: String(r.directory || ''), parent: r.parent_id ? String(r.parent_id) : null,
+          ...(model ? { model } : {}), ...(agent ? { agent } : {}) };
         const cur = byId.get(e.id);
         if (!cur) byId.set(e.id, e);
         else {
@@ -306,6 +340,8 @@ async function scanOpenCode() {
           cur.archived = cur.archived || e.archived;
           if (!cur.directory && e.directory) cur.directory = e.directory;
           if (!cur.parent && e.parent) cur.parent = e.parent;
+          if (!cur.model && model) cur.model = model;
+          if (!cur.agent && agent) cur.agent = agent;
         }
       }
     }
@@ -386,9 +422,27 @@ export async function registerName(name) {
 let seq = 0;
 const newId = () => `${String(Date.now()).padStart(14, '0')}-${process.pid}-${(seq++).toString(36)}`;
 
-export async function send({ from, to, body, wake = true, hops = 0 }) {
+function selectionReason(app, caps, kind, deliveryMode, wake, wakeAllowed, wakeSuppressed) {
+  const cap = caps[kind];
+  const targetName = APP_LABEL[app] || app || 'target';
+  if (cap === 'cli') {
+    if (!wake || !wakeAllowed) return wakeSuppressed
+      ? `Wake suppressed by the message-loop guard; the message waits in the inbox and the requested ${kind} was not applied.`
+      : `Sent without wake; the message waits in the inbox and the requested ${kind} was not applied.`;
+    if (deliveryMode === 'inbox') return `The harness CLI is unavailable; the message waits in the inbox and the requested ${kind} was not applied.`;
+    if (deliveryMode === 'live') return `The chat was live in shadow_inbox; the message was delivered there and the requested ${kind} was not applied.`;
+    return `The requested ${kind} could not be applied by the CLI wake path.`;
+  }
+  if (cap === 'config') return `${targetName} reads ${kind} selection from config; Shadow cannot override it per message.`;
+  if (cap === 'session') return `${targetName} keeps its own session ${kind}; Shadow cannot switch it per message.`;
+  return `${targetName} has no ${kind} selection support.`;
+}
+
+export async function send({ from, to, body, wake = true, hops = 0, model, agent }) {
   if (!body) throw err('Missing message body.');
   hops = Number.isInteger(hops) && hops > 0 ? hops : 0;
+  const reqModel = typeof model === 'string' && model.trim() ? model.trim() : null;
+  const reqAgent = typeof agent === 'string' && agent.trim() ? agent.trim() : null;
   if (hops > MAX_HOPS) {
     await logLoop({ event: 'stopped', from: String(from ?? ''), hops });
     throw err(`Message loop stopped after ${MAX_HOPS} hops between chats. Ask the user how to continue.`, { code: 'ELOOP', hops });
@@ -414,10 +468,31 @@ export async function send({ from, to, body, wake = true, hops = 0 }) {
     }
     const msg = { id: newId(), at: new Date().toISOString(), from: pub(sender), to: pub(target), body: String(body) };
     if (hops) msg.hops = hops;
+    if (reqModel) msg.model = reqModel;
+    if (reqAgent) msg.agent = reqAgent;
     msg.sig = `v1:${msgDigest(msg, secret)}`;
     await writeAtomic(path.join(box(key, 'inbox'), `${msg.id}.json`), msg);
     writeAtomic(path.join(box(fromKey, 'sent'), `${msg.id}.json`), msg).catch(() => {});
-    const r = { to: label(target), key, id: msg.id, delivery: await delivery(target, wakeAllowed) };
+    const deliveryMode = await delivery(target, wakeAllowed);
+    const caps = capabilitiesFor(target.app);
+    const r = { to: label(target), key, id: msg.id, delivery: deliveryMode };
+    const canApplyCli = (kind, cap) => cap === 'cli' && deliveryMode === 'wake' && wakeAllowed && wake;
+    if (reqModel) {
+      r.model_requested = reqModel;
+      if (canApplyCli('model', caps.model)) r.model_applied = true;
+      else {
+        r.model_applied = false;
+        r.model_reason = selectionReason(target.app, caps, 'model', deliveryMode, wake, wakeAllowed, wake_suppressed);
+      }
+    }
+    if (reqAgent) {
+      r.agent_requested = reqAgent;
+      if (canApplyCli('agent', caps.agent)) r.agent_applied = true;
+      else {
+        r.agent_applied = false;
+        r.agent_reason = selectionReason(target.app, caps, 'agent', deliveryMode, wake, wakeAllowed, wake_suppressed);
+      }
+    }
     if (wake_suppressed) r.wake_suppressed = true;
     if (r.delivery === 'inbox' && wake) {
       r.hint = wake_suppressed
@@ -710,7 +785,13 @@ export async function wakeLoop(key) {
         if (app === 'agy') r = await run(agyExe(), ['agentapi', 'send-message', id, text]);
         else if (app === 'opencode') {
           const exe = opencodeExe();
-          r = exe ? await run(exe, ['run', '--session', id, text], OPENCODE_RUN_TIMEOUT_MS)
+          const latest = k => { for (let i = msgs.length - 1; i >= 0; i--) { const v = msgs[i][k]; if (typeof v === 'string' && v) return v; } return null; };
+          const args = ['run', '--session', id];
+          const wantedModel = latest('model'), wantedAgent = latest('agent');
+          if (wantedModel) args.push('--model', wantedModel);
+          if (wantedAgent) args.push('--agent', wantedAgent);
+          args.push(text);
+          r = exe ? await run(exe, args, OPENCODE_RUN_TIMEOUT_MS)
             : { code: -1, out: 'opencode CLI not found (set SHADOW_OPENCODE_EXE or put opencode on PATH)' };
         } else r = await run(await codexExe(), ['queue', '--thread', id, '--message', text]);
         const ok = r.code === 0 && (app === 'agy' ? !/"error"/i.test(r.out) : app === 'opencode' ? true : /queued message/i.test(r.out));

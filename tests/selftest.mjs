@@ -22,26 +22,26 @@ fs.mkdirSync(agyDir);
 const agyId = '11111111-2222-3333-4444-555555555555';
 fs.writeFileSync(path.join(agyDir, `${agyId}.pbtxt`), 'title: "Phân tích dữ liệu"\n');
 const codexIndex = path.join(tmp, 'codex.jsonl');
-fs.writeFileSync(codexIndex, JSON.stringify({ id: 'aaaaaaaa-0000-0000-0000-000000000001', thread_name: 'Kiểm tra bảo mật', updated_at: new Date().toISOString() }) + '\n');
+fs.writeFileSync(codexIndex, JSON.stringify({ id: 'aaaaaaaa-0000-0000-0000-000000000001', thread_name: 'Kiểm tra bảo mật', updated_at: new Date().toISOString(), model: 'gpt-5-codex', agent: 'explorer' }) + '\n');
 const claudeDir = path.join(tmp, 'claude');
 const agentapi = path.join(dataDir, 'agentapi');
 fs.writeFileSync(agentapi, `require('fs').appendFileSync(${JSON.stringify(path.join(tmp, 'woken.log'))}, JSON.stringify(process.argv.slice(2))+'\\n'); console.log('{}');`);
 fs.mkdirSync(path.join(claudeDir, 'claude-code-sessions', 'a'), { recursive: true });
-fs.writeFileSync(path.join(claudeDir, 'claude-code-sessions', 'a', 'local_c1.json'), JSON.stringify({ sessionId: 'local_c1', cliSessionId: 'sid-c1', title: 'Phiên Claude thử', lastActivityAt: Date.now() }));
+fs.writeFileSync(path.join(claudeDir, 'claude-code-sessions', 'a', 'local_c1.json'), JSON.stringify({ sessionId: 'local_c1', cliSessionId: 'sid-c1', title: 'Phiên Claude thử', lastActivityAt: Date.now(), model: 'claude-opus-4-1', agent: 'reviewer' }));
 // Fake OpenCode SQLite store (schema verified on OpenCode 2.6.4): both session_v2 and legacy session.
 const ocDbPath = path.join(xdg.data, 'opencode', 'opencode.db');
 fs.mkdirSync(path.dirname(ocDbPath), { recursive: true });
 {
   const db = new DatabaseSync(ocDbPath);
-  db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_updated INTEGER, time_archived INTEGER, parent_id TEXT);
+  db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_updated INTEGER, time_archived INTEGER, parent_id TEXT, model TEXT, agent TEXT);
     CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);`);
   const now = Date.now();
-  const v2 = db.prepare('INSERT INTO session_v2 VALUES (?,?,?,?,?,?)');
+  const v2 = db.prepare('INSERT INTO session_v2 VALUES (?,?,?,?,?,?,?,?)');
   const legacy = db.prepare('INSERT INTO session VALUES (?,?,?,?,?,?)');
-  v2.run('s1', 'Phiên OpenCode thử', '/proj/shadow-demo', now, null, null);
-  v2.run('same1', 'OpenCode v2 title', '/proj/a', now - 5000, null, null);
+  v2.run('s1', 'Phiên OpenCode thử', '/proj/shadow-demo', now, null, null, JSON.stringify({ providerID: 'anthropic', modelID: 'claude-sonnet-4-5' }), 'plan');
+  v2.run('same1', 'OpenCode v2 title', '/proj/a', now - 5000, null, null, null, null);
   legacy.run('legacy1', 'p', null, 'OpenCode legacy', now - 20000, now - 10000);
-  legacy.run('same1', 'p', null, 'legacy title must lose', now - 20000, now - 30000);
+  legacy.run('same1', 'p', null, 'legacy title must lose', now - 20000, now - 33000);
   db.close();
 }
 // Fake OpenCode and Codex CLIs: the detached waker's cwd is DATA, so node executes DATA/run / DATA/queue.
@@ -74,6 +74,11 @@ const f1 = await run(['find', 'phan tich du lieu']);
 check(f1.match?.key === `agy:${agyId}`, `find an Antigravity chat by title without accents → ${f1.match?.key}`);
 const f2 = await run(['find', 'codex: kiểm tra bảo mật']);
 check(f2.match?.key?.startsWith('codex:'), `find a Codex chat by title → ${f2.match?.key}`);
+check(f2.match?.model === 'gpt-5-codex' && f2.match?.agent === 'explorer',
+  'find reports Codex session model/agent from session_index.jsonl');
+const f1c = await run(['find', 'Phiên Claude thử']);
+check(f1c.match?.model === 'claude-opus-4-1' && f1c.match?.agent === 'reviewer',
+  'find reports Claude session model/agent from claude-code-sessions');
 
 // 1a. OpenCode adapter: reads session_v2 + legacy session (v2 wins), labels, broken DB fallback.
 const fOc = await run(['find', 'phien opencode thu']);
@@ -87,6 +92,11 @@ check(Array.isArray(ocList) && ocList.find(e => e.key === 'opencode:s1')?.app ==
 const fOcProject = await run(['find', 'opencode: shadow-demo']);
 check(fOcProject.match?.key === 'opencode:s1' && fOcProject.match?.directory === '/proj/shadow-demo',
   'find an OpenCode chat by project directory without knowing its title');
+check(fOcProject.match?.model === 'anthropic/claude-sonnet-4-5' && fOcProject.match?.agent === 'plan',
+  'find reports OpenCode session model/agent from the store');
+check(ocList.find(e => e.key === 'opencode:s1')?.model === 'anthropic/claude-sonnet-4-5'
+  && ocList.find(e => e.key === 'opencode:s1')?.agent === 'plan',
+  'find list reports session model/agent when the store exposes it');
 const badXdg = path.join(tmp, 'xdg-bad');
 fs.mkdirSync(path.join(badXdg, 'opencode'), { recursive: true });
 fs.writeFileSync(path.join(badXdg, 'opencode', 'opencode.db'), 'not a sqlite database');
@@ -117,6 +127,47 @@ check((await run(['inbox', '--me', 'opencode:s1'])).count === 0, 'OpenCode wake 
 // Wait for the detached waker to release its lock, or it could take the fallback message next.
 const ocWakeLock = path.join(dataDir, 'mail', 'opencode_s1', 'wake.lock');
 for (let i = 0; i < 60 && fs.existsSync(ocWakeLock); i++) await new Promise(r => setTimeout(r, 100));
+await new Promise(r => setTimeout(r, 200));
+
+// 1d. model/agent pass-through to OpenCode and explicit unsupported-model reporting.
+const toOcModel = await run(['send', '--me', 'Trợ lý A', '--to', 'Phien OpenCode thu', '--body', 'chay model nay',
+  '--model', 'provider/model#variant', '--agent', 'reviewer']);
+check(toOcModel.sent?.[0]?.delivery === 'wake' && toOcModel.sent?.[0]?.model_applied === true
+  && toOcModel.sent?.[0]?.agent_applied === true && toOcModel.sent?.[0]?.model_requested === 'provider/model#variant'
+  && toOcModel.sent?.[0]?.agent_requested === 'reviewer',
+  'OpenCode send reports model_applied/agent_applied true when the CLI wake path is used');
+ocWoken = [];
+for (let i = 0; i < 60; i++) {
+  try { ocWoken = fs.readFileSync(opencodeWoken, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { /* none */ }
+  if (ocWoken.length >= 2) break;
+  await new Promise(r => setTimeout(r, 100));
+}
+const ocArgs = ocWoken[1] || [];
+const mi = ocArgs.indexOf('--model'), ai = ocArgs.indexOf('--agent');
+check(ocWoken.length === 2 && ocArgs[0] === '--session' && ocArgs[1] === 's1'
+  && mi === 2 && ocArgs[mi + 1] === 'provider/model#variant'
+  && ai === mi + 2 && ocArgs[ai + 1] === 'reviewer' && ocArgs[ai + 2]?.includes('chay model nay'),
+  'OpenCode wake passes --model provider/model#variant and --agent <name> through exactly');
+const toOcNoWake = await run(['send', '--me', 'Trợ lý A', '--to', 'Phien OpenCode thu', '--body', 'khong danh thuc',
+  '--model', 'provider/model#variant', '--no-wake']);
+check(toOcNoWake.sent?.[0]?.model_applied === false && /without wake/i.test(toOcNoWake.sent?.[0]?.model_reason || '')
+  && toOcNoWake.sent?.[0]?.agent === undefined,
+  'unsupported model/agent request reports model_applied:false with a reason instead of silently using defaults');
+const toOther = await run(['send', '--me', 'Trợ lý A', '--to', 'Giao diện B', '--body', 'model khac',
+  '--model', 'provider/model#variant', '--agent', 'reviewer', '--no-wake']);
+check(toOther.sent?.[0]?.model_applied === false && toOther.sent?.[0]?.agent_applied === false
+  && /no model selection support/i.test(toOther.sent?.[0]?.model_reason || '')
+  && /no agent selection support/i.test(toOther.sent?.[0]?.agent_reason || ''),
+  'harness without model/agent capability reports model_applied:false and agent_applied:false with reasons');
+const claudeModel = await run(['send', '--me', 'Trợ lý A', '--to', 'Phiên Claude thử', '--body', 'model claude',
+  '--model', 'opus', '--no-wake']);
+check(claudeModel.sent?.[0]?.model_applied === false && /session model/i.test(claudeModel.sent?.[0]?.model_reason || ''),
+  'Claude declares session-level model selection and reports model_applied:false');
+await run(['inbox', '--me', 'opencode:s1']);
+await run(['inbox', '--me', 'giao dien b']);
+await run(['inbox', '--me', 'Phiên Claude thử']);
+const ocWakeLock2 = path.join(dataDir, 'mail', 'opencode_s1', 'wake.lock');
+for (let i = 0; i < 60 && fs.existsSync(ocWakeLock2); i++) await new Promise(r => setTimeout(r, 100));
 await new Promise(r => setTimeout(r, 200));
 const ocFallback = await run(['send', '--me', 'Trợ lý A', '--to', 'Phien OpenCode thu', '--body', 'cho luc nao'], { env: { SHADOW_OPENCODE_EXE: path.join(tmp, 'missing-opencode') } });
 check(ocFallback.sent?.[0]?.delivery === 'inbox' && /cannot be woken/.test(ocFallback.sent?.[0]?.hint || ''),
@@ -263,7 +314,7 @@ const rpc = m => mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'
 rpc({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
 rpc({ method: 'notifications/initialized' });
 rpc({ id: 2, method: 'tools/list' });
-rpc({ id: 3, method: 'tools/call', params: { name: 'shadow_send', arguments: { me: 'Trợ lý A', to: 'Giao diện B', body: 'qua MCP' } } });
+rpc({ id: 3, method: 'tools/call', params: { name: 'shadow_send', arguments: { me: 'Trợ lý A', to: 'Giao diện B', body: 'qua MCP', model: 'm/x#y', agent: 'a1' } } });
 rpc({ id: 4, method: 'tools/call', params: { name: 'shadow_send', arguments: { to: 'Giao diện B', body: 'thiếu me' } } });
 const waitReply = async (id) => { for (let i = 0; i < 60 && !replies.some(x => x.id === id); i++) await new Promise(r => setTimeout(r, 100)); };
 rpc({ id: 5, method: 'tools/call', params: { name: 'shadow_status', arguments: { me: 'Trợ lý A', state: 'busy', task: 'MCP task', ttl_seconds: 300 } } });
@@ -279,7 +330,13 @@ check(toolNames.length === 6 && ['shadow_send', 'shadow_reply', 'shadow_inbox', 
   `MCP lists ${toolNames.length} tools including shadow_status`);
 check(r[1]?.result?.serverInfo?.version === JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version,
   `MCP server version matches package.json (${r[1]?.result?.serverInfo?.version})`);
-check(JSON.parse(r[3]?.result?.content?.[0]?.text || '{}').sent?.[0]?.key === 'name:giao-dien-b', 'MCP sends a message');
+const mcpSent = JSON.parse(r[3]?.result?.content?.[0]?.text || '{}').sent?.[0];
+check(mcpSent?.key === 'name:giao-dien-b', 'MCP sends a message');
+check(mcpSent?.model_requested === 'm/x#y' && mcpSent?.model_applied === false && /no model selection support/i.test(mcpSent?.model_reason || '')
+  && mcpSent?.agent_requested === 'a1' && mcpSent?.agent_applied === false,
+  'MCP shadow_send accepts model/agent and reports unsupported selection');
+const sendSchema = r[2]?.result?.tools?.find(t => t.name === 'shadow_send')?.inputSchema?.properties || {};
+check('model' in sendSchema && 'agent' in sendSchema, 'MCP shadow_send schema exposes model and agent');
 check(r[4]?.result?.isError === true, 'MCP gives a clear error when Codex/Antigravity omit me');
 const mcpStatus = JSON.parse(r[5]?.result?.content?.[0]?.text || '{}');
 check(mcpStatus.chats?.some(c => c.key === 'name:tro-ly-a' && c.state === 'busy' && c.task === 'MCP task'), 'MCP shadow_status sets and lists status');
@@ -358,6 +415,17 @@ check(/^[0-9a-f]{64}$/.test(fs.readFileSync(path.join(freshData, 'secret.key'), 
 const freshInbox = await run(['inbox', '--me', codexKey], { env: { SHADOW_DATA_DIR: freshData } });
 check(freshInbox.count === 6 && !fs.existsSync(path.join(freshData, 'quarantine')) && !fs.existsSync(path.join(freshData, 'auth.log')),
   'all concurrent messages verify against the single shared secret');
+await run(['name', 'Chọn A']);
+await run(['name', 'Chọn B']);
+await run(['send', '--me', 'Chọn A', '--to', 'Chọn B', '--body', 'chọn model', '--model', 'p/m#v', '--agent', 'ag', '--no-wake']);
+const selBox = path.join(dataDir, 'mail', 'name_chon-b', 'inbox');
+const selFile = path.join(selBox, fs.readdirSync(selBox).find(n => n.endsWith('.json')));
+const selMsg = JSON.parse(fs.readFileSync(selFile, 'utf8'));
+check(selMsg.model === 'p/m#v' && selMsg.agent === 'ag' && await core.verifyMessageForTest(selMsg) === 'valid',
+  'per-message model/agent are stored and covered by the HMAC signature');
+check(await core.verifyMessageForTest({ ...selMsg, model: 'other/m#v' }) === 'invalid'
+  && await core.verifyMessageForTest({ ...selMsg, agent: 'other' }) === 'invalid',
+  'tampering with a message model/agent invalidates its signature');
 
 // 9. Presence rules (unit) + OpenCode store probe.
 const nowP = Date.now();

@@ -20,7 +20,9 @@ const tools = [
   { name: 'shadow_send', description: 'Message one or more Claude/Codex/Antigravity/OpenCode chats by the chat title the user gives. Idle chats are woken; busy ones get it mid-turn or right after.',
     inputSchema: { type: 'object', required: ['to', 'body'], properties: {
       to: { description: 'Chat title, or an array of titles. Prefix "codex:", "agy:", "opencode:" or "claude:" if titles clash across apps.', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
-      body: { type: 'string', description: 'Message text, in the language the user speaks with you.' }, me } } },
+      body: { type: 'string', description: 'Message text, in the language the user speaks with you.' },
+      model: { type: 'string', description: 'Optional model for the receiver, e.g. provider/model#variant. Applied where the harness supports CLI selection (OpenCode); otherwise the result reports model_applied:false with a reason.' },
+      agent: { type: 'string', description: 'Optional agent/persona for the receiver. Applied where the harness supports CLI selection (OpenCode); otherwise the result reports agent_applied:false with a reason.' }, me } } },
   { name: 'shadow_reply', description: 'Answer a Shadow message you received, using the ref from its "↩ shadow_reply(ref=…)" line.',
     inputSchema: { type: 'object', required: ['ref', 'body'], properties: { ref: { type: 'string' }, body: { type: 'string' } } } },
   { name: 'shadow_inbox', description: 'Read unread messages. wait_seconds > 0 blocks until one arrives (max 3600).',
@@ -40,7 +42,7 @@ const tools = [
 
 async function call(name, a) {
   switch (name) {
-    case 'shadow_send': return send({ from: await who(a.me), to: a.to, body: a.body });
+    case 'shadow_send': return send({ from: await who(a.me), to: a.to, body: a.body, model: a.model, agent: a.agent });
     case 'shadow_reply': return reply(a);
     case 'shadow_inbox': return inbox(await who(a.me), { wait: Number(a.wait_seconds) || 0, peek: Boolean(a.peek) });
     case 'shadow_status': {
@@ -53,13 +55,13 @@ async function call(name, a) {
       if (a.query) {
         try {
           const e = await resolve(a.query), live = await liveStatuses();
-          return { match: { key: keyOf(e), title: label(e), ...(e.directory ? { directory: e.directory } : {}), ...(live[keyOf(e)] ? { status: live[keyOf(e)] } : {}) }, same_title: e.others || [] };
+          return { match: { key: keyOf(e), title: label(e), ...(e.directory ? { directory: e.directory } : {}), ...(e.model ? { model: e.model } : {}), ...(e.agent ? { agent: e.agent } : {}), ...(live[keyOf(e)] ? { status: live[keyOf(e)] } : {}) }, same_title: e.others || [] };
         }
         catch (e) { return { match: null, note: e.message, candidates: e.candidates || [] }; }
       }
       const [chats, live] = [await directory(), await liveStatuses()];
       const list = chats.filter(e => !e.archived && e.title).sort((x, y) => y.active - x.active).slice(0, Math.min(Number(a.limit) || 20, 100));
-      return { chats: list.map(e => ({ key: keyOf(e), title: e.title, app: APP_LABEL[e.app], ...(e.directory ? { directory: e.directory } : {}), ...(live[keyOf(e)] ? { status: live[keyOf(e)] } : {}) })) };
+      return { chats: list.map(e => ({ key: keyOf(e), title: e.title, app: APP_LABEL[e.app], ...(e.directory ? { directory: e.directory } : {}), ...(e.model ? { model: e.model } : {}), ...(e.agent ? { agent: e.agent } : {}), ...(live[keyOf(e)] ? { status: live[keyOf(e)] } : {}) })) };
     }
     default: throw new Error(`Unknown tool ${name}`);
   }

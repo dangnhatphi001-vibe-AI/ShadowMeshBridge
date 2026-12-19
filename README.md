@@ -4,7 +4,23 @@
 
 Lets AI chats on one machine (Claude Code desktop, Codex desktop, Antigravity, OpenCode, custom UIs) message each other by chat title. A message reaches the chat right away, whether it is idle or in the middle of a turn. Windows, Linux and macOS; Node 24, no dependencies.
 
-## Install
+## One-command install
+
+Linux/macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dangnhatphi001-vibe-AI/ShadowMeshBridge/main/install.sh | sh
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/dangnhatphi001-vibe-AI/ShadowMeshBridge/main/install.ps1 | iex
+```
+
+The installer clones or updates ShadowMeshBridge in `~/Tools/ShadowMeshBridge`, scans the machine for AI coding harnesses, installs into every detected harness with a real adapter, prints manual MCP instructions for the rest, then runs `doctor --all`. Normal install needs no root/admin.
+
+## Manual install
 
 Requires Windows, Linux or macOS and [Node.js](https://nodejs.org) 24 or newer. Open each app you use at least once first. Clone into a permanent folder — the apps run the scripts from there (for example `%USERPROFILE%\Tools\ShadowMeshBridge` on Windows, `~/Tools/ShadowMeshBridge` on Linux/macOS).
 
@@ -16,13 +32,55 @@ node scripts/install.mjs
 
 The installer finds Claude Code, Codex, Antigravity and OpenCode in your home folder and sets each one up: the `shadow` MCP server, the delivery hooks or sidecar where an app has them, and a `shadow` skill link. It backs up every config file it changes (`<file>.bak-shadow`) and can be run again safely.
 
+### Universal harness installer
+
+The same repository includes a wider installer that scans your home folder, app-data locations, editor extension storage and PATH for every harness in [references/HARNESSES.md](references/HARNESSES.md):
+
+```bash
+node scripts/shadow.mjs scan                    # list detected harnesses, config paths and status
+node scripts/shadow.mjs install --dry-run       # show exact files/keys that would change; writes nothing
+node scripts/shadow.mjs install --all           # install into every detected Tier 1/2 harness
+node scripts/shadow.mjs install cursor zed      # install selected harnesses only
+node scripts/shadow.mjs uninstall --all         # remove only Shadow entries and its skill links
+node scripts/shadow.mjs doctor --all            # verify every detected harness, with a fix line per issue
+node scripts/shadow.mjs install --system        # admin/root only: install just the `shadow` launcher
+```
+
+Normal installs never require root/admin. `--system` installs only a `shadow` launcher in `/usr/local/bin/shadow` (Windows: `%ProgramData%\ShadowMeshBridge\bin\shadow.cmd`; override with `SHADOW_SYSTEM_BIN`) and never rewrites any user's harness config. Files are written atomically, existing keys/comments/other MCP servers are preserved, and each changed file is backed up once as `<file>.bak-shadow`. Re-running install is idempotent.
+
+The original Tier 1 installer still works: `node scripts/install.mjs`.
+
 Then:
 1. Restart the apps, and open new Claude chats, so they load the MCP server.
 2. Codex: Settings > Hooks > **Trust all** for the 4 ShadowMeshBridge hooks. Without this step, messages to a busy Codex chat wait in its queue until the turn ends.
-3. Check: `node scripts/install.mjs --check`. Every line should show ✓.
+3. Check: `node scripts/install.mjs --check` for Tier 1, or `node scripts/shadow.mjs doctor --all` for every detected harness. Every line should show ✓ (manual entries show the exact command to paste and a fix line).
 4. For a fuller check with a fix line for every problem (stores, MCP server, hooks, presence, locks, `secret.key`, recent error logs): `node scripts/shadow.mjs doctor` or `node scripts/install.mjs --doctor`.
 
-Remove: `node scripts/install.mjs --uninstall`. Keep the cloned folder where it is: the apps run the scripts from there.
+Remove: `node scripts/shadow.mjs uninstall --all` (only Shadow entries and skill links), or `node scripts/install.mjs --uninstall` for the Tier 1 installer. Keep the cloned folder where it is: the apps run the scripts from there.
+
+### Supported harnesses
+
+| Harness | Install mode | Config / action |
+|---|---|---|
+| Claude Code | Real adapter (Tier 1) | `~/.claude.json`, `~/.claude/settings.json` hooks, `shadow` skill link |
+| Codex | Real adapter (Tier 1) | `~/.codex/config.toml` MCP block, `~/.codex/hooks.json`, `shadow` skill link |
+| Antigravity | Real adapter (Tier 1) | `~/.gemini/config/mcp_config.json`, sidecar config/project, `shadow` skill link |
+| OpenCode | Real adapter (Tier 1) | `opencode.json` `mcp.servers.shadow` (comments kept), `shadow` skill link; wake via `opencode run --session` |
+| Cursor | Real adapter | `~/.cursor/mcp.json` (`mcpServers`) |
+| VS Code + GitHub Copilot | Real adapter | User `mcp.json` (`servers`) |
+| GitHub Copilot CLI | Real adapter | `~/.copilot/mcp-config.json` (`mcpServers`) |
+| Windsurf / Devin Desktop | Real adapter | `mcp_config.json` (`mcpServers`) |
+| Zed | Real adapter | `settings.json` (`context_servers`) |
+| Cline | Real adapter | `cline_mcp_settings.json` (`mcpServers`) |
+| Roo Code | Real adapter | `.roo/mcp.json` / extension `mcp_settings.json` (`mcpServers`) |
+| Kilo Code | Real adapter | `~/.config/kilo/kilo.jsonc` (`mcp`, OpenCode shape, comments kept) |
+| Gemini CLI | Real adapter | `~/.gemini/settings.json` (`mcpServers`) |
+| Qwen Code | Real adapter | `~/.qwen/settings.json` (`mcpServers`) |
+| Crush | Real adapter | `~/.config/crush/crush.json` (`mcp`) |
+| Goose | Real adapter | `~/.config/goose/config.yaml` (`extensions` block) |
+| Kiro | Real adapter | `~/.kiro/settings/mcp.json` (`mcpServers`) |
+| Aider | Instructions only (Tier 3) | `~/.aider/SHADOW.md`; live Shadow tools are unavailable because Aider has no native MCP |
+| Continue, Kimi Code CLI, Amp, Trae, Augment / Auggie, Factory Droid, Warp, Junie, JetBrains AI Assistant, Android Studio Gemini, Visual Studio, Qoder, CodeBuddy / CodeBuddy Code, Grok Build, Mistral Vibe, Tabnine, Amazon Q Developer, GitLab Duo CLI, Rovo Dev CLI, Devin CLI / Local, OpenHands, Pi / Oh My Pi, Pochi, MiniMax Code, IBM Bob Shell / IDE, Sourcegraph Cody, Baidu Comate, Qwen Lingma | Manual | Detected and reported as `manual` with the exact stdio MCP command `{"command":"<node>","args":["<repo>/scripts/shadow-mcp.mjs"],"env":{"SHADOW_APP":"<id>"}}`; never guess-written |
 
 **Installing through an agent:** ask Claude Code, Codex, Antigravity or OpenCode to "clone https://github.com/dangnhatphi001-vibe-AI/ShadowMeshBridge into a permanent folder and install it by following its AGENTS.md". The agent runbook is [references/INSTALL.md](references/INSTALL.md).
 
@@ -33,6 +91,8 @@ You do not need to know chat titles. Tell any chat what outcome you want, for ex
 > Antigravity, điều khiển OpenCode chạy test dự án này, tìm lỗi, sửa rồi báo cáo cho tao.
 
 The agent uses `shadow_find` to discover the matching OpenCode chat by project directory, sends the assignment with `shadow_send`, waits for the ShadowMeshBridge reply, and reports back. You can also name a chat directly: "send this to the chat called *Release notes*" or "ask the Codex chat *API review* what it found". Agents read `SKILL.md` and use the six tools `shadow_send`, `shadow_reply`, `shadow_inbox`, `shadow_status`, `shadow_find` and `shadow_history`.
+
+`shadow_send` and the CLI also accept optional `model` and `agent` values (for example `node scripts/shadow.mjs send --to "Phiên OpenCode" --body "..." --model provider/model#variant --agent reviewer`). OpenCode passes `--model provider/model#variant` and `--agent <name>` to `opencode run` exactly. Other harnesses declare their capability (`cli`, `config`, `session` or `none`) and any unhonored request is reported explicitly as `model_applied: false` / `agent_applied: false` with a reason instead of silently using the session default. `shadow_find` reports the session's model/agent when the harness store exposes it.
 
 ## Status and presence
 
@@ -70,7 +130,7 @@ OpenCode support was live-tested end-to-end on Linux with OpenCode CLI 2.2.1 / s
 | Linux | Supported and live-tested with Claude Code, Antigravity and OpenCode, including delivery into a busy OpenCode turn | Claude sessions under `$XDG_CONFIG_HOME/Claude` (default `~/.config/Claude`, plus `Claude-Data`); Antigravity `language_server` searched in `/opt/antigravity`, `~/.local/share/antigravity`, `/usr/lib/antigravity`, `/usr/share/antigravity`; OpenCode db under `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share/opencode`) |
 | macOS | Supported, CI/unit-tested (not yet live-tested on real hardware) | Claude sessions under `~/Library/Application Support/Claude` (plus `Claude-Data`); Antigravity `language_server` inside `/Applications/Antigravity.app` (or `~/Applications`) |
 
-Overrides when an app lives somewhere unusual: `SHADOW_CLAUDE_DIRS` (path list, `;` on Windows, `:` elsewhere), `SHADOW_AGY_EXE`, `SHADOW_CODEX_EXE`, `SHADOW_CODEX_INDEX`, `SHADOW_AGY_DIR`, `SHADOW_OPENCODE_EXE`, `OPENCODE_DB`, `OPENCODE_CONFIG_DIR`, the `XDG_*_HOME` variables (or `SHADOW_OPENCODE_DB`, `SHADOW_OPENCODE_CONFIG_DIR`, `SHADOW_OPENCODE_DATA_DIR`, `SHADOW_OPENCODE_STATE_DIR`, `SHADOW_OPENCODE_CACHE_DIR`), and `SHADOW_DATA_DIR`.
+Overrides when an app lives somewhere unusual: `SHADOW_CLAUDE_DIRS` (path list, `;` on Windows, `:` elsewhere), `SHADOW_AGY_EXE`, `SHADOW_CODEX_EXE`, `SHADOW_CODEX_INDEX`, `SHADOW_AGY_DIR`, `SHADOW_OPENCODE_EXE`, `OPENCODE_DB`, `OPENCODE_CONFIG_DIR`, the `XDG_*_HOME` variables (or `SHADOW_OPENCODE_DB`, `SHADOW_OPENCODE_CONFIG_DIR`, `SHADOW_OPENCODE_DATA_DIR`, `SHADOW_OPENCODE_STATE_DIR`, `SHADOW_OPENCODE_CACHE_DIR`), `SHADOW_DATA_DIR`, and `SHADOW_SYSTEM_BIN` for `install --system`.
 
 ## Troubleshooting
 
@@ -86,13 +146,16 @@ Overrides when an app lives somewhere unusual: `SHADOW_CLAUDE_DIRS` (path list, 
 
 - `SKILL.md`: what agents read when they use the tools (standard [Agent Skills](https://agentskills.io) format; the installer links it as `shadow`).
 - `references/INSTALL.md`, `AGENTS.md`: install and repair runbook for agents, read only when needed.
-- `scripts/install.mjs`: installer, `--check` (every ✗ line prints a fix), `--doctor`, `--uninstall`.
+- `scripts/install.mjs`: Tier 1 installer, `--check` (every ✗ line prints a fix), `--doctor`, `--uninstall`.
+- `scripts/harnesses.mjs`: universal harness registry, detection, config adapters, plans, checks and `--system` launcher.
+- `scripts/jsonc.mjs`: dependency-free JSONC parser/editor that preserves comments and formatting.
+- `scripts/universal.mjs`: `scan`, `install`, `uninstall` and `doctor --all` command dispatcher.
 - `scripts/doctor.mjs`: read-only health check used by `install.mjs --doctor` and `shadow.mjs doctor`.
 - `scripts/shadow-core.mjs`: directory, mailboxes, message signing/loop guards, presence, delivery for each app.
 - `scripts/platform.mjs`: Windows/Linux/macOS paths and process lookups (including OpenCode paths).
 - `scripts/shadow-mcp.mjs`: MCP server (6 tools including `shadow_status`).
-- `scripts/shadow.mjs`: CLI (`send`, `reply`, `inbox`, `status`, `find`, `history`, `name`, `doctor`) and the hook and sidecar entry points.
-- `tests/`: isolated tests with fake chat stores, a fake OpenCode SQLite store/CLI and a fake home folder, never touching real chats or configs: `npm test` (CI runs them on Windows, Linux and macOS).
+- `scripts/shadow.mjs`: CLI (`send`, `reply`, `inbox`, `status`, `find`, `history`, `name`, `doctor`, `scan`, `install`, `uninstall`) and the hook and sidecar entry points.
+- `tests/`: isolated tests with fake chat stores, a fake OpenCode SQLite store/CLI and fixture homes (including Windows/macOS path fixtures), never touching real chats or configs: `npm test` (CI runs them on Windows, Linux and macOS).
 
 ## Maintainer
 
