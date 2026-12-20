@@ -90,6 +90,38 @@ check(args[0] === '--model' && !args.includes('--session')
 const ref = ((args.find(a => a.includes('shadow_reply(ref=')) || '').match(/ref="([0-9a-f]{6})"/) || [])[1];
 check(Boolean(ref), `mission text carries a reply ref (${ref || 'missing'})`);
 
+// ------------------------------------------------------------------ default cwd, --directory and open instructions
+const cwdMission = run(['mission', 'work from caller cwd', '--to', 'opencode', '--title', 'Default cwd', '--watch', '--timeout', '5']);
+const cwdId = (cwdMission.out.match(/mission (m-[A-Za-z0-9-]+)/) || [])[1];
+const cwdRec = cwdId ? readMission(cwdId) : null;
+check(cwdMission.status === 0 && cwdRec?.status === 'delivered' && cwdRec.session?.directory === work
+  && cwdRec.session?.directory_source === 'cwd' && cwdRec.session.directory !== path.resolve(here, '..'),
+  'mission defaults to the caller cwd, not the ShadowMeshBridge install directory');
+check(cwdMission.out.includes(`project folder «work» (${work})`) && cwdMission.out.includes('chat title: «Default cwd»')
+  && cwdMission.out.includes('open: OpenCode') && cwdMission.out.includes('find in GUI history:')
+  && cwdMission.out.includes('History') && cwdMission.out.includes('(caller cwd)')
+  && cwdMission.out.includes(`command: shadow mission open ${cwdId}`),
+  'mission receipt and watch include plain open instructions (app, folder, title, GUI history, open command)');
+
+const otherProject = path.join(tmp, 'other-project');
+fs.mkdirSync(otherProject, { recursive: true });
+// The fake OpenCode CLI runs `node models` / `node run` from the mission cwd.
+for (const helper of ['run', 'models']) fs.copyFileSync(path.join(work, helper), path.join(otherProject, helper));
+const dirMission = run(['mission', 'work in another project', '--to', 'opencode', '--directory', '../other-project',
+  '--title', 'Other project', '--watch', '--timeout', '5']);
+const dirId = (dirMission.out.match(/mission (m-[A-Za-z0-9-]+)/) || [])[1];
+const dirRec = dirId ? readMission(dirId) : null;
+check(dirMission.status === 0 && dirRec?.status === 'delivered' && dirRec.session?.directory === otherProject
+  && dirRec.session?.directory_source === 'explicit' && dirRec.target?.directory === otherProject
+  && dirMission.out.includes(`project folder «other-project» (${otherProject})`) && dirMission.out.includes('(--directory)'),
+  '--directory selects and visibly records the project folder');
+
+const beforeMissingDir = logLines().length;
+const missingDir = run(['mission', 'bad directory', '--to', 'opencode', '--directory', path.join(tmp, 'no-such-project')]);
+check(missingDir.status === 1 && missingDir.json?.code === 'ENODIR' && /does not exist or is not a folder/.test(missingDir.out)
+  && logLines().length === beforeMissingDir,
+  'mission rejects a missing --directory before delivery');
+
 // ------------------------------------------------------------------ invalid model preflight
 const beforeBad = logLines().length;
 const bad = run(['mission', 'do bad work', '--to', 'opencode', '--directory', work, '--model', 'nope/nope']);
@@ -131,6 +163,11 @@ check(wakeFallback.status === 0 && wf?.status === 'delivered' && wf.model?.appli
 const show = run(['mission', 'show', mid]);
 check(show.status === 0 && show.json?.id === mid && show.json?.session?.id === 'sess-new-1'
   && show.json?.receipt?.includes('watch: shadow mission watch'), 'mission show returns the full receipt');
+check(show.json?.open?.app === 'OpenCode' && show.json?.open?.project?.name === 'work'
+  && show.json?.open?.project?.path === work && show.json?.open?.chat_title === 'Release notes'
+  && show.json?.open_instructions?.includes('find in GUI history:')
+  && show.json.open_instructions.includes('«Release notes»') && show.json.open_instructions.includes(`shadow mission open ${mid}`),
+  'mission show includes plain open instructions for the app, folder, title and GUI history');
 const list = run(['missions']);
 check(list.status === 0 && list.json?.missions?.some(m => m.id === mid && m.status === 'delivered'),
   'missions lists recorded missions');
@@ -145,6 +182,52 @@ const watch = run(['mission', 'watch', mid, '--timeout', '1']);
 check(watch.status === 0 && watch.out.includes('[replied]') && watch.out.includes('report: release notes done')
   && watch.out.includes(`watch: shadow mission watch ${mid}`),
   'mission watch shows current state, last event and final report');
+check(watch.out.includes('open: OpenCode') && watch.out.includes(`project folder «work» (${work})`)
+  && watch.out.includes(`chat title: «Release notes» (session sess-new-1)`)
+  && watch.out.includes('find in GUI history:') && watch.out.includes(`command: shadow mission open ${mid}`),
+  'mission watch includes plain open instructions');
+
+// ------------------------------------------------------------------ mission open
+const openLog = path.join(tmp, 'open.log');
+const fakeOpen = path.join(tmp, 'fake-open.js');
+fs.writeFileSync(fakeOpen, `const fs = require('fs');\nfs.appendFileSync(${JSON.stringify(openLog)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
+const openEnv = { SHADOW_OPEN_EXE: process.execPath, SHADOW_OPEN_SCRIPT: fakeOpen };
+const opened = run(['mission', 'open', mid], openEnv);
+const openArgs = await waitFor(() => {
+  try {
+    const lines = fs.readFileSync(openLog, 'utf8').trim().split('\n').filter(Boolean);
+    return lines.length ? JSON.parse(lines[lines.length - 1]) : null;
+  } catch { return null; }
+}, 8000);
+check(opened.status === 0 && opened.json?.supported === true && opened.json?.opened === true
+  && opened.json?.opened_project === true && opened.json?.opened_chat === false
+  && opened.json?.exact_chat === false && opened.json?.method === 'project-directory'
+  && openArgs?.length === 1 && openArgs[0] === work
+  && opened.json?.instructions?.includes('«Release notes»') && opened.json?.instructions?.includes('History')
+  && /project folder only; the exact chat was not opened/.test(opened.json?.message || ''),
+  'mission open opens the project folder for OpenCode and never claims it opened the exact chat');
+
+const logLineCount = () => (fs.existsSync(openLog) ? fs.readFileSync(openLog, 'utf8').trim().split('\n').filter(Boolean).length : 0);
+const beforeUnsupported = logLineCount();
+const unsupported = run(['mission', 'claude mission task', '--to', 'claude', '--title', 'Claude task']);
+const unsupportedId = unsupported.json?.mission_id;
+const unsupportedRec = unsupportedId ? readMission(unsupportedId) : null;
+const openUnsupported = unsupportedId ? run(['mission', 'open', unsupportedId], openEnv) : { status: null, json: null, out: '' };
+check(unsupported.status === 1 && unsupportedRec?.harness === 'claude' && openUnsupported.status === 1
+  && openUnsupported.json?.supported === false && openUnsupported.json?.opened === false
+  && openUnsupported.json?.opened_project === false && openUnsupported.json?.opened_chat === false
+  && openUnsupported.json?.method === 'none' && /not supported/.test(openUnsupported.json?.message || '')
+  && /Claude Code/.test(openUnsupported.json?.instructions || '')
+  && /Claude task/.test(openUnsupported.json?.instructions || '')
+  && /History/.test(openUnsupported.json?.instructions || '')
+  && logLineCount() === beforeUnsupported,
+  'mission open reports unsupported harnesses honestly and opens nothing');
+
+const openFailed = run(['mission', 'open', mid], { SHADOW_OPEN_EXE: path.join(tmp, 'missing-opener') });
+check(openFailed.status === 1 && openFailed.json?.opened === false && openFailed.json?.opened_project === false
+  && openFailed.json?.opened_chat === false && /Could not open project folder/.test(openFailed.json?.message || '')
+  && openFailed.json?.instructions?.includes('«Release notes»'),
+  'mission open reports a failed opener and still prints click instructions');
 
 // ------------------------------------------------------------------ normal send receipt
 const sent = run(['send', '--me', 'Mission Sender', '--to', 'Mission Receiver', '--body', 'hello',
@@ -194,14 +277,24 @@ const rpc = m => mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'
 rpc({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
 rpc({ id: 2, method: 'tools/list' });
 rpc({ id: 3, method: 'tools/call', params: { name: 'shadow_send', arguments: { to: 'opencode', body: 'mcp mission', new_session: true, title: 'MCP mission', model: 'anthropic/claude-sonnet-4-5', fallback_model: ['openai/gpt-5#fast'] } } });
+rpc({ id: 4, method: 'tools/call', params: { name: 'shadow_send', arguments: { to: 'opencode', body: 'mcp other project', new_session: true, title: 'MCP Other', directory: otherProject, model: 'anthropic/claude-sonnet-4-5' } } });
 const got = await waitFor(() => replies.find(x => x.id === 3), 8000);
 const mcpResult = JSON.parse(got?.result?.content?.[0]?.text || '{}');
 check(mcpResult.new_session === true && mcpResult.mission_id && mcpResult.receipt?.includes('watch: shadow mission watch')
-  && mcpResult.model?.requested === 'anthropic/claude-sonnet-4-5',
-  'MCP shadow_send new_session returns the same visible mission receipt');
+  && mcpResult.model?.requested === 'anthropic/claude-sonnet-4-5'
+  && mcpResult.open?.app === 'OpenCode' && mcpResult.open?.project?.path === work
+  && mcpResult.open?.chat_title === 'MCP mission' && /find in GUI history:/.test(mcpResult.open_instructions || '')
+  && mcpResult.receipt?.includes(`project folder «work» (${work})`)
+  && mcpResult.receipt?.includes('chat title: «MCP mission»'),
+  'MCP shadow_send new_session returns the same visible mission receipt with open instructions');
 const sendSchema = replies.find(x => x.id === 2)?.result?.tools?.find(t => t.name === 'shadow_send')?.inputSchema?.properties || {};
-check('new_session' in sendSchema && 'title' in sendSchema && 'fallback_model' in sendSchema,
-  'MCP shadow_send schema exposes new_session, title and fallback_model');
+check('new_session' in sendSchema && 'title' in sendSchema && 'fallback_model' in sendSchema && 'directory' in sendSchema,
+  'MCP shadow_send schema exposes new_session, directory, title and fallback_model');
+const got4 = await waitFor(() => replies.find(x => x.id === 4), 8000);
+const mcpOther = JSON.parse(got4?.result?.content?.[0]?.text || '{}');
+check(mcpOther.new_session === true && mcpOther.mission_id && mcpOther.open?.project?.path === otherProject
+  && mcpOther.receipt?.includes(`project folder «other-project» (${otherProject})`),
+  'MCP shadow_send directory chooses and records the project folder');
 mcp.stdin.end();
 const mcpMission = mcpResult.mission_id ? await waitFor(() => {
   try { const m = readMission(mcpResult.mission_id); return m.status === 'delivered' ? m : null; } catch { return null; }

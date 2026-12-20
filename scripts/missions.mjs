@@ -5,15 +5,17 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { DATA, opencodeExe, run, registerName, resolve, keyOf, label, makeRef, directory } from './shadow-core.mjs';
 import { byId, capabilityLevelFor, makeContext } from './harnesses.mjs';
-import { samePath } from './platform.mjs';
+import { samePath, openPathCommand, baseName } from './platform.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, 'shadow.mjs');
+export const APP_ROOT = path.resolve(here, '..');
 export const MISSIONS = path.join(DATA, 'missions');
 const SENDER_TITLE = 'Shadow Missions';
 const OPENCODE_RUN_TIMEOUT_MS = 10 * 60e3;
@@ -41,7 +43,51 @@ function recordEvent(rec, status, detail) {
   rec.events.push({ at: rec.updated, status, detail: String(detail ?? '') });
 }
 
-export function missionReceipt(rec) {
+function dirSourceLabel(rec) {
+  const s = rec.session?.directory_source;
+  if (s === 'explicit') return ' (--directory)';
+  if (s === 'cwd') return ' (caller cwd)';
+  return s ? ` (${s})` : '';
+}
+
+// Plain instructions a person can follow to see the mission in the app GUI:
+// app, project folder name/path, exact chat title and where to find it in the
+// GUI history. Never claims an exact chat deep link exists.
+export function missionOpen(rec) {
+  if (!rec) return null;
+  const dir = rec.session?.directory || rec.target?.directory || null;
+  const projectName = dir ? (baseName(dir) || dir) : '(unknown)';
+  const app = rec.harness_label || rec.harness || 'Unknown app';
+  const title = rec.title || rec.session?.title || rec.id;
+  const sessionId = rec.session?.id || null;
+  const folder = `project folder «${projectName}»${dir ? ` (${dir})` : ''}`;
+  const findLine = rec.harness === 'opencode'
+    ? `open ${app}, open ${folder}, then choose «${title}» in History (recent chats for that folder)`
+    : `open ${app}, open ${folder}, then choose «${title}» in History (chat history)`;
+  const lines = [
+    `open: ${app} — ${folder}`,
+    `  chat title: «${title}»${sessionId ? ` (session ${sessionId})` : ''}`,
+    `  find in GUI history: ${findLine}`,
+  ];
+  if (rec.harness === 'opencode' && sessionId) lines.push(`  CLI attach: cd "${dir}" && opencode run --session ${sessionId} "<follow-up>"`);
+  lines.push(`  command: shadow mission open ${rec.id}`);
+  return {
+    app, harness: rec.harness, project: { name: projectName, path: dir },
+    chat_title: title, session: sessionId, exact_chat: false, deep_link_supported: false,
+    instructions: lines.join('\n'),
+  };
+}
+
+function attachOpen(rec) {
+  if (!rec) return rec;
+  const open = missionOpen(rec);
+  rec.open = open;
+  rec.open_instructions = open.instructions;
+  rec.receipt = missionReceipt(rec, open);
+  return rec;
+}
+
+export function missionReceipt(rec, open = missionOpen(rec)) {
   if (!rec) return '';
   const session = rec.session?.id ? `session ${rec.session.id}` : 'new session';
   const model = rec.model?.requested
@@ -53,37 +99,42 @@ export function missionReceipt(rec) {
   return [
     `mission ${rec.id} [${rec.status}]`,
     `target: ${rec.harness_label} (${rec.harness}) — ${session}${rec.title ? ` — «${rec.title}»` : ''}`,
-    `directory: ${rec.session?.directory || '(unknown)'}`,
+    `directory: ${rec.session?.directory || '(unknown)'}${dirSourceLabel(rec)}`,
     model,
     agent,
     `delivery: ${rec.delivery?.path || 'pending'}`,
     rec.error ? `error: ${rec.error}` : null,
+    open ? open.instructions : null,
     `watch: shadow mission watch ${rec.id}`,
   ].filter(Boolean).join('\n');
 }
 
 export function missionSummary(rec) {
+  const open = missionOpen(rec);
   return {
     id: rec.id, created: rec.created, updated: rec.updated, status: rec.status,
     harness: rec.harness, harness_label: rec.harness_label, title: rec.title,
     session: rec.session, model: rec.model, agent: rec.agent,
     delivery: rec.delivery, last_event: rec.events?.[rec.events.length - 1] || null,
     reply: rec.reply || null, error: rec.error || null,
-    receipt: missionReceipt(rec),
+    open, open_instructions: open.instructions,
+    receipt: missionReceipt(rec, open),
   };
 }
 
 export function formatWatch(rec) {
   const last = rec.events?.[rec.events.length - 1];
+  const open = missionOpen(rec);
   const where = `${rec.harness_label} (${rec.harness}) — ${rec.session?.id ? `session ${rec.session.id}` : 'new session'}${rec.title ? ` — «${rec.title}»` : ''}`;
   const lines = [
     `mission ${rec.id} [${rec.status}]`,
     `  where: ${where}`,
-    `  directory: ${rec.session?.directory || '(unknown)'}`,
+    `  directory: ${rec.session?.directory || '(unknown)'}${dirSourceLabel(rec)}`,
     `  model: ${rec.model?.requested ? `${rec.model.requested} → ${rec.model.applied || 'none'}${rec.model.fallback_used ? ` (fallback: ${rec.model.fallback_reason || 'yes'})` : ''}` : 'harness default'}`,
     `  agent: ${rec.agent?.requested ? `${rec.agent.requested} → ${rec.agent.applied || 'none'}` : 'harness default'}`,
     `  delivery: ${rec.delivery?.path || 'pending'}`,
     `  last event: ${last ? `${last.at} ${last.status} — ${last.detail}` : 'none'}`,
+    ...open.instructions.split('\n').map(l => `  ${l}`),
   ];
   if (rec.reply?.body) lines.push(`  reply: ${String(rec.reply.body).replace(/\s+/g, ' ').slice(0, 500)}`);
   if (rec.error) lines.push(`  error: ${rec.error}`);
@@ -265,17 +316,50 @@ async function discoverSession(rec) {
   return hit?.id || null;
 }
 
+const isDirectory = p => {
+  try { return fs.statSync(p).isDirectory(); } catch { return false; }
+};
+function expandTilde(value, env = process.env) {
+  const s = String(value);
+  const home = env.HOME || env.USERPROFILE || os.homedir();
+  if (s === '~') return home;
+  if (/^~[\\/]/.test(s)) return path.join(home, s.slice(2));
+  return s;
+}
+
+// The mission directory is always the caller's project: an explicit
+// --directory (resolved against cwd, ~ allowed), else cwd. The ShadowMeshBridge
+// install folder is never used as an implicit target; a project hint from the
+// environment is tried next, otherwise the caller must pass --directory.
+export function resolveMissionDirectory(dir, { cwd = process.cwd(), env = process.env, appRoot = APP_ROOT } = {}) {
+  const base = path.resolve(cwd);
+  if (dir != null && String(dir).trim()) {
+    const abs = path.resolve(base, expandTilde(String(dir).trim(), env));
+    if (!isDirectory(abs)) throw err(`Mission directory does not exist or is not a folder: ${abs}`, { code: 'ENODIR' });
+    return { directory: abs, source: 'explicit' };
+  }
+  if (isDirectory(base) && !samePath(base, appRoot)) return { directory: base, source: 'cwd' };
+  for (const [name, raw] of [['SHADOW_PROJECT_DIR', env.SHADOW_PROJECT_DIR], ['INIT_CWD', env.INIT_CWD], ['PWD', env.PWD]]) {
+    if (!raw) continue;
+    const p = path.resolve(expandTilde(String(raw), env));
+    if (isDirectory(p) && !samePath(p, appRoot)) return { directory: p, source: name.toLowerCase() };
+  }
+  throw err(`Mission directory would be the ShadowMeshBridge install folder (${appRoot}); run from your project or pass --directory <project>.`, { code: 'EINSTALLDIR' });
+}
+
 export async function createMission({ task, to = 'opencode', model = null, agent = null, title = null,
-  fallbackModels = [], directory: dir = null, c = makeContext(), watch = false, detach = true, onEvent = null } = {}) {
+  fallbackModels = [], directory: dir = null, c = makeContext(), watch = false, detach = true, onEvent = null,
+  cwd = process.cwd(), env = process.env } = {}) {
   const text = String(task ?? '').trim();
-  if (!text) throw err('Missing mission task. Usage: shadow mission <task> [--to opencode] [--model provider/model] [--agent name] [--title text] [--watch]');
+  if (!text) throw err('Missing mission task. Usage: shadow mission <task> [--to opencode] [--directory project] [--model provider/model] [--agent name] [--title text] [--watch]');
   const targetId = Array.isArray(to) ? to[0] : to;
   const def = byId(targetId || 'opencode');
   if (!def) throw err(`Unknown harness "${targetId}". Run shadow scan to list harness ids.`);
+  const resolvedDir = resolveMissionDirectory(dir, { cwd, env });
   const cap = capabilityLevelFor(def, c);
   const id = newMissionId();
   const created = now();
-  const workdir = path.resolve(dir || process.cwd());
+  const workdir = resolvedDir.directory;
   const missionTitle = String(title ?? '').trim() || text.replace(/\s+/g, ' ').slice(0, 60);
   const fallbackList = [].concat(fallbackModels ?? []).map(x => String(x ?? '').trim()).filter(Boolean);
   const rec = {
@@ -283,7 +367,7 @@ export async function createMission({ task, to = 'opencode', model = null, agent
     task: text, title: missionTitle,
     harness: def.id, harness_label: def.label,
     message_id: `mission-${id}`,
-    session: { id: null, new: true, source: 'pending', title: missionTitle, directory: workdir },
+    session: { id: null, new: true, source: 'pending', title: missionTitle, directory: workdir, directory_source: resolvedDir.source },
     target: { app: def.id, key: `mission:${id}`, title: missionTitle, directory: workdir },
     capability: cap,
     model: { requested: null, applied: null, validation: 'none', fallback_used: false, fallback_models: fallbackList },
@@ -291,7 +375,7 @@ export async function createMission({ task, to = 'opencode', model = null, agent
     delivery: { path: null, method: null, attempts: [] },
     events: [], reply: null, report: null, error: null, ref: null,
   };
-  recordEvent(rec, 'created', `${def.label} mission for a new session in ${workdir}`);
+  recordEvent(rec, 'created', `${def.label} mission for a new session in ${workdir} (${resolvedDir.source})`);
   await writeMission(rec, onEvent);
 
   if (!cap.new_session) {
@@ -319,12 +403,10 @@ export async function createMission({ task, to = 'opencode', model = null, agent
   const sync = watch || process.env.SHADOW_MISSION_SYNC === '1';
   if (detach && !sync) {
     spawn(process.execPath, [CLI, 'mission-run', id], { cwd: workdir, detached: true, stdio: 'ignore', windowsHide: true, env: process.env }).unref();
-    rec.receipt = missionReceipt(rec);
-    return rec;
+    return attachOpen(rec);
   }
   const out = await runMission(id, { c, onEvent });
-  out.receipt = missionReceipt(out);
-  return out;
+  return attachOpen(out);
 }
 
 export async function runMission(id, { c = makeContext(), onEvent = null } = {}) {
@@ -420,8 +502,63 @@ export async function getMission(id, { c = makeContext(), refresh = true } = {})
   const rec = await readJson(missionFile(id));
   if (!rec) throw err(`Unknown mission "${id}". Run shadow missions to list missions.`);
   const out = refresh ? await refreshMission(id, { c }) : rec;
-  if (out) out.receipt = missionReceipt(out);
-  return out;
+  return attachOpen(out);
+}
+
+function launchDetached(exe, args, opts = {}) {
+  return new Promise(resolve => {
+    let settled = false;
+    const done = r => { if (!settled) { settled = true; resolve(r); } };
+    let child;
+    try { child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true, ...opts }); }
+    catch (e) { done({ ok: false, error: e.message }); return; }
+    child.once('error', e => done({ ok: false, error: e.message }));
+    child.once('spawn', () => {
+      try { child.unref(); } catch { /* ignore */ }
+      done({ ok: true, pid: child.pid || null });
+    });
+  });
+}
+
+// Open the mission's project folder for the target harness. OpenCode has no
+// supported exact-chat deep link, so this opens only the project directory with
+// the OS opener and prints the exact chat title to click. Never claims the
+// exact chat was opened. Unsupported harnesses return supported:false with
+// plain instructions (and the CLI exits 1).
+export async function openMission(id, { c = makeContext(), env = process.env, platform = process.platform,
+  launcher = launchDetached, dryRun = false } = {}) {
+  if (!id) throw err('Missing mission id. Usage: shadow mission open <id>', { code: 'EUSAGE' });
+  const rec = await getMission(id, { c, refresh: false });
+  const open = missionOpen(rec);
+  const dir = rec.session?.directory || rec.target?.directory || null;
+  const base = {
+    id: rec.id, mission_id: rec.id, status: rec.status, harness: rec.harness, ...open,
+    supported: false, opened: false, opened_project: false, opened_chat: false, method: 'none',
+  };
+  if (rec.harness !== 'opencode') {
+    return { ...base,
+      message: `${open.app} chat opening is not supported by Shadow. Open ${open.app} yourself, open project folder «${open.project.name}» (${open.project.path || 'unknown'}), then choose «${open.chat_title}» in the chat history.` };
+  }
+  if (!dir || !isDirectory(dir)) {
+    return { ...base, supported: true,
+      message: `Mission ${dir ? `project folder is missing: ${dir}` : 'has no recorded project folder'}. Open OpenCode yourself and choose «${open.chat_title}» in History.` };
+  }
+  if (dryRun) {
+    const command = openPathCommand(dir, { platform, env });
+    return { ...base, supported: true, dry_run: true, command,
+      message: `Would open project folder «${open.project.name}» (${dir}) with the system opener (project folder only; the exact chat is not opened by a deep link). In OpenCode, choose «${open.chat_title}»${open.session ? ` (session ${open.session})` : ''} in History.` };
+  }
+  const command = openPathCommand(dir, { platform, env });
+  let r;
+  try { r = await launcher(command.exe, command.args, { cwd: dir, env }); }
+  catch (e) { r = { ok: false, error: e.message }; }
+  if (!r?.ok) {
+    return { ...base, supported: true, command,
+      message: `Could not open project folder «${open.project.name}» (${dir}): ${r?.error || 'opener failed'}. Open it yourself, then choose «${open.chat_title}» in OpenCode History.` };
+  }
+  return { ...base, supported: true, opened: true, opened_project: true, opened_chat: false,
+    method: 'project-directory', command, pid: r.pid ?? null,
+    message: `Opened project folder «${open.project.name}» (${dir}) with the system opener (project folder only; the exact chat was not opened). In OpenCode, choose «${open.chat_title}»${open.session ? ` (session ${open.session})` : ''} in History.` };
 }
 
 export async function listMissions() {

@@ -116,5 +116,6 @@ When the OpenCode CLI is absent the level drops to `two-way-messaging` and the r
 Mission requirements:
 
 - `shadow mission` always targets a **new** OpenCode session (`opencode run --model ... [--agent ...] <task>` with no `--session`), never an existing chat.
+- The mission directory defaults to the caller's cwd/project, never the ShadowMeshBridge install folder; `--directory <project>` overrides it visibly. Mission receipts/show/watch/MCP include plain open instructions (app, folder name/path, exact chat title, how to find it in GUI History). `shadow mission open <id>` opens only the project folder for OpenCode (reports `opened_chat: false`) and prints the exact title to click; unsupported harnesses report `supported: false` with instructions.
 - Model IDs are validated against the harness model list (`opencode models`) before any delivery; an invalid primary fails with exit code 1 and closest matches unless a valid `--fallback-model` is given.
 - Fallback models switch only on validation rejection or wake failure, and the switch is an explicit `model-fallback` event in the mission log.

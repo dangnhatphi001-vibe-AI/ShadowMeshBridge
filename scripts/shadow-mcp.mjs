@@ -3,7 +3,7 @@
 import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import { send, reply, inbox, history, status, directory, resolve, liveStatuses, detectClaudeSelf, keyOf, label, APP_LABEL } from './shadow-core.mjs';
-import { createMission, missionReceipt } from './missions.mjs';
+import { createMission, missionReceipt, missionOpen } from './missions.mjs';
 
 const VERSION = createRequire(import.meta.url)('../package.json').version;
 const APP = (process.env.SHADOW_APP || '').toLowerCase(); // claude | codex | agy | opencode
@@ -22,7 +22,8 @@ const tools = [
     inputSchema: { type: 'object', required: ['to', 'body'], properties: {
       to: { description: 'Chat title, or an array of titles. Prefix "codex:", "agy:", "opencode:" or "claude:" if titles clash across apps. With new_session=true this is the harness id (default opencode).', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
       body: { type: 'string', description: 'Message text, in the language the user speaks with you.' },
-      new_session: { type: 'boolean', description: 'Create a new OpenCode session for this task instead of messaging an existing chat. Returns a mission id and a watch command.' },
+      new_session: { type: 'boolean', description: 'Create a new OpenCode session for this task instead of messaging an existing chat. Returns a mission id, open instructions and a watch command.' },
+      directory: { type: 'string', description: 'Project directory for new_session. Defaults to the caller\'s current working directory, never the ShadowMeshBridge install folder.' },
       title: { type: 'string', description: 'Short mission title shown in receipts and the mission log.' },
       model: { type: 'string', description: 'Optional model for the receiver, e.g. provider/model#variant. Applied where the harness supports CLI selection (OpenCode); otherwise the result reports model_applied:false with a reason. For a mission, an invalid model fails before delivery with closest matches.' },
       agent: { type: 'string', description: 'Optional agent/persona for the receiver. Applied where the harness supports CLI selection (OpenCode); otherwise the result reports agent_applied:false with a reason.' },
@@ -52,10 +53,12 @@ async function call(name, a) {
         const to = Array.isArray(a.to) ? a.to[0] : a.to;
         const fallback = Array.isArray(a.fallback_model) ? a.fallback_model : (a.fallback_model ? [a.fallback_model] : []);
         const rec = await createMission({ task: a.body, to: to || 'opencode', model: a.model, agent: a.agent,
-          title: a.title, fallbackModels: fallback });
+          title: a.title, fallbackModels: fallback, directory: a.directory });
+        const open = rec.open || missionOpen(rec);
         return { from: 'Shadow Missions', mission_id: rec.id, new_session: true, status: rec.status,
           target: rec.target, session: rec.session, model: rec.model, agent: rec.agent, delivery: rec.delivery,
-          watch: `shadow mission watch ${rec.id}`, receipt: missionReceipt(rec) };
+          open, open_instructions: open.instructions,
+          watch: `shadow mission watch ${rec.id}`, receipt: missionReceipt(rec, open) };
       }
       return send({ from: await who(a.me), to: a.to, body: a.body, model: a.model, agent: a.agent });
     }

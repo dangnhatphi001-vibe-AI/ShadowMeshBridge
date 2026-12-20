@@ -96,7 +96,7 @@ The agent uses `shadow_find` to discover the matching OpenCode chat by project d
 
 Every send now returns a visible **delivery receipt** (CLI and MCP): `message_id`, target app/title/directory, model requested/applied, agent requested/applied, the delivery path (`cli-wake`, `mcp`, `hook`, `sidecar`, `inbox` or `manual`) and a `watch` command. Nothing is sent silently.
 
-## Shadow Missions (v2.3)
+## Shadow Missions (v2.3.1)
 
 A mission sends one task to a **brand-new OpenCode session** (never reusing an old chat) and keeps a traceable record on disk under `data/missions/<id>.json`:
 
@@ -106,14 +106,18 @@ node scripts/shadow.mjs mission "run the test suite and fix failures" \
   --model provider/model#variant --agent reviewer --title "Fix tests" \
   --fallback-model provider/other-model --watch
 node scripts/shadow.mjs missions                  # list missions
-node scripts/shadow.mjs mission show <id>         # full record: target, session, model/agent, events, reply
+node scripts/shadow.mjs mission show <id>         # full record: target, session, model/agent, events, reply, open instructions
 node scripts/shadow.mjs mission watch <id>        # live status; --timeout <seconds> stops waiting
+node scripts/shadow.mjs mission open <id>         # open the project folder for the mission (see below)
 ```
 
+- The mission directory defaults to the **caller's current working directory** (the project), never the ShadowMeshBridge install folder. `--directory <project>` overrides it (relative paths resolve from cwd, `~` works) and the record marks whether it came from `--directory` or the caller cwd. A missing directory fails before delivery. If Mission is invoked from the ShadowMeshBridge install folder itself, pass `--directory` explicitly.
 - Before delivery Shadow validates the model against the harness model list (`opencode models`). An invalid model fails with exit code 1 and closest matches; no session is started. If the model list is unavailable the requested model is used and marked `validation: "unavailable"`.
 - `--fallback-model` (repeatable, MCP `fallback_model` string or array) is used **only** when validation rejects the primary or the wake fails; each switch appends a `model-fallback` event to the mission log and sets `model.fallback_used: true` with a reason.
 - Mission records track `id`, `created`/`updated`, target harness/session/title/directory, requested/applied model and agent, delivery path/method/attempts, every status transition (`created → queued → sending → delivered → replied`, or `failed`), and the target's reply as `reply`/`report` (delivered through the normal mailbox `shadow_reply(ref)` path).
-- MCP `shadow_send` accepts `new_session: true`, `title`, `model`, `agent` and `fallback_model`; it creates the same mission record and returns the same visible receipt plus `watch`.
+- Mission receipts, `mission show`, `mission watch` and MCP results all include plain **open instructions**: the app, project folder name and full path, exact chat title (and session id), how to find it in the app's GUI History, an optional CLI attach command, and `shadow mission open <id>`.
+- `shadow mission open <id>` opens the mission's **project folder** for OpenCode with the OS opener (`open` on macOS, `explorer.exe` on Windows, `xdg-open` on Linux). OpenCode has no supported exact-chat deep link, so it reports `opened_project: true`, `opened_chat: false`, says plainly that the exact chat was not opened, and prints the exact chat title to click in History; it never claims it opened the chat. For other harnesses it returns `supported: false`, `opened: false` with the same instructions and exits 1. Missing folder or a failed opener also exits 1 without claiming success.
+- MCP `shadow_send` accepts `new_session: true`, `directory`, `title`, `model`, `agent` and `fallback_model`; it creates the same mission record and returns the same visible receipt, open instructions and `watch` command.
 
 ### Capability levels
 
@@ -185,10 +189,10 @@ Overrides when an app lives somewhere unusual: `SHADOW_CLAUDE_DIRS` (path list, 
 - `scripts/universal.mjs`: `scan`, `install`, `uninstall` and `doctor --all` command dispatcher.
 - `scripts/doctor.mjs`: read-only health check used by `install.mjs --doctor` and `shadow.mjs doctor`.
 - `scripts/shadow-core.mjs`: directory, mailboxes, message signing/loop guards, presence, delivery for each app.
-- `scripts/missions.mjs`: Shadow Missions (new OpenCode session routing, model preflight/fallback, mission records, receipts, watch/show).
+- `scripts/missions.mjs`: Shadow Missions (new OpenCode session routing, caller-cwd/`--directory` project targeting, model preflight/fallback, mission records, receipts, open instructions, `mission open`, watch/show).
 - `scripts/platform.mjs`: Windows/Linux/macOS paths and process lookups (including OpenCode paths).
 - `scripts/shadow-mcp.mjs`: MCP server (6 tools including `shadow_status`; `shadow_send` supports `new_session`).
-- `scripts/shadow.mjs`: CLI (`send`, `reply`, `inbox`, `status`, `find`, `history`, `name`, `mission`, `missions`, `doctor`, `scan`, `install`, `uninstall`) and the hook and sidecar entry points.
+- `scripts/shadow.mjs`: CLI (`send`, `reply`, `inbox`, `status`, `find`, `history`, `name`, `mission`, `missions`, `mission show|open|watch`, `doctor`, `scan`, `install`, `uninstall`) and the hook and sidecar entry points.
 - `tests/`: isolated tests with fake chat stores, a fake OpenCode SQLite store/CLI and fixture homes (including Windows/macOS path fixtures), never touching real chats or configs: `npm test` (CI runs them on Windows, Linux and macOS), including `tests/missiontest.mjs` for missions.
 
 ## Maintainer

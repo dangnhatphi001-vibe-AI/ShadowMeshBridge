@@ -8,8 +8,8 @@
 //   node shadow.mjs find    [name]
 //   node shadow.mjs history --me <name> [--with <name>] [--limit n]
 //   node shadow.mjs name    <custom name>    mailbox for a UI that has no chat title
-//   node shadow.mjs mission <task> [--to opencode] [--model p/m#variant] [--agent name] [--title text] [--fallback-model p/m] [--watch] [--timeout s]
-//   node shadow.mjs missions | mission show <id> | mission watch <id>
+//   node shadow.mjs mission <task> [--to opencode] [--directory project] [--model p/m#variant] [--agent name] [--title text] [--fallback-model p/m] [--watch] [--timeout s]
+//   node shadow.mjs missions | mission show <id> | mission open <id> [--dry-run] | mission watch <id>
 //   node shadow.mjs doctor  check install, stores, presence, locks and recent logs
 //   node shadow.mjs scan | install | uninstall | doctor --all   universal harness installer
 // Internal: wake <key> (Codex/OpenCode), agy-deliver (Antigravity sidecar), claude-watch (Claude hook), codex-hook (Codex hooks).
@@ -30,7 +30,7 @@ if (isUniversal) {
   }
 } else {
   const opt = { to: [], 'fallback-model': [], _: [] };
-  const BOOL = new Set(['peek', 'no-wake', 'clear', 'all', 'doctor', 'watch', 'help', 'json', 'new-session']);
+  const BOOL = new Set(['peek', 'no-wake', 'clear', 'all', 'doctor', 'watch', 'help', 'json', 'new-session', 'dry-run']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) opt._.push(a);
@@ -72,10 +72,16 @@ if (isUniversal) {
         break;
       }
       case 'mission': {
-        const { createMission, getMission, watchMission, listMissions, formatWatch, missionReceipt } = await import('./missions.mjs');
+        const { createMission, getMission, openMission, watchMission, listMissions, formatWatch, missionReceipt } = await import('./missions.mjs');
         const sub = opt._[0];
         if (sub === 'show') { print(await getMission(opt._[1])); break; }
         if (sub === 'list') { print(await listMissions()); break; }
+        if (sub === 'open') {
+          const r = await openMission(opt._[1], { dryRun: Boolean(opt['dry-run']) });
+          print(r);
+          if (!r.opened && !r.dry_run) process.exitCode = 1;
+          break;
+        }
         if (sub === 'watch') {
           await watchMission(opt._[1], { timeoutMs: (Number(opt.timeout) || 300) * 1000 });
           break;

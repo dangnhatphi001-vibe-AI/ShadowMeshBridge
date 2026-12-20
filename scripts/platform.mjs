@@ -87,6 +87,18 @@ export function samePath(a, b, platform = process.platform) {
 // POSIX systems use plain directory symlinks.
 export const symlinkType = (platform = process.platform) => (isWindows(platform) ? 'junction' : 'dir');
 
+export function openPathCommand(target, { platform = process.platform, env = process.env } = {}) {
+  if (env.SHADOW_OPEN_EXE) {
+    const args = [];
+    if (env.SHADOW_OPEN_SCRIPT) args.push(env.SHADOW_OPEN_SCRIPT);
+    args.push(target);
+    return { exe: env.SHADOW_OPEN_EXE, args };
+  }
+  if (isWindows(platform)) return { exe: 'explorer.exe', args: [target] };
+  if (platform === 'darwin') return { exe: 'open', args: [target] };
+  return { exe: 'xdg-open', args: [target] };
+}
+
 // Quote one argument for the shell that runs hook commands.
 export function shellQuote(value, platform = process.platform) {
   const s = String(value);
