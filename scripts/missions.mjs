@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { DATA, opencodeExe, run, registerName, resolve, keyOf, label, makeRef, directory } from './shadow-core.mjs';
 import { byId, capabilityLevelFor, makeContext } from './harnesses.mjs';
-import { samePath, openPathCommand, baseName } from './platform.mjs';
+import { samePath, openPathCommand, baseName, replaceFile } from './platform.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, 'shadow.mjs');
@@ -31,7 +31,7 @@ async function writeAtomic(file, data) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
   await fsp.writeFile(tmp, typeof data === 'string' ? data : JSON.stringify(data, null, 2));
-  await fsp.rename(tmp, file);
+  await replaceFile(tmp, file);
 }
 const listDir = async dir => { try { return await fsp.readdir(dir, { withFileTypes: true }); } catch { return []; } };
 const safeId = id => String(id ?? '').replace(/[^A-Za-z0-9_.-]/g, '');

@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { agyExeCandidates, baseName, claudeSessionDirs, codexExeName, findOnPath, isWindows,
-  opencodePaths, parseProcStatusPpid, parsePsPidComm, parsePsPpidComm, splitPathList } from './platform.mjs';
+  opencodePaths, parseProcStatusPpid, parsePsPidComm, parsePsPpidComm, replaceFile, splitPathList } from './platform.mjs';
 import { capabilitiesFor } from './harnesses.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -68,7 +68,7 @@ async function writeAtomic(file, data) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
   await fsp.writeFile(tmp, typeof data === 'string' ? data : JSON.stringify(data));
-  await fsp.rename(tmp, file);
+  await replaceFile(tmp, file);
 }
 async function listDir(dir) {
   try { return await fsp.readdir(dir, { withFileTypes: true }); } catch { return []; }

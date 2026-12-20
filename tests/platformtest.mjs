@@ -4,7 +4,7 @@
 //   node tests/platformtest.mjs
 import assert from 'node:assert/strict';
 import { agyExeCandidates, claudeSessionDirs, codexExeName, findOnPath, opencodePaths, parseProcStatusPpid,
-  parsePsPidComm, parsePsPpidComm, samePath, shellQuote, splitPathList, symlinkType } from '../scripts/platform.mjs';
+  parsePsPidComm, parsePsPpidComm, replaceFile, samePath, shellQuote, splitPathList, symlinkType } from '../scripts/platform.mjs';
 
 let failed = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); if (!ok) failed++; };
@@ -103,6 +103,33 @@ eq(parsePsPidComm('  10 /usr/local/bin/codex\n  11 node\n'),
   [{ pid: 10, comm: '/usr/local/bin/codex' }, { pid: 11, comm: 'node' }], 'parse ps pid/comm list');
 check(parseProcStatusPpid('Name:\tclaude\nPPid:\t4242\n') === 4242, 'parse /proc status PPid');
 check(parseProcStatusPpid('Name:\tclaude\n') === 0, 'missing PPid degrades to 0');
+
+// Atomic replace: Windows sharing violations are retried, final failures clean up.
+const locked = () => Object.assign(new Error('locked'), { code: 'EPERM' });
+let renameCalls = 0; const unlinked = [];
+await replaceFile('/tmp/x.tmp', '/tmp/x', { platform: 'win32', attempts: 4, delayMs: 0,
+  rename: async () => { renameCalls++; if (renameCalls < 3) throw locked(); },
+  unlink: async p => { unlinked.push(p); } });
+check(renameCalls === 3 && unlinked.length === 0, 'replaceFile retries transient Windows rename locks and succeeds');
+let failCalls = 0, failCode = null; const removed = [];
+try {
+  await replaceFile('/tmp/y.tmp', '/tmp/y', { platform: 'win32', attempts: 3, delayMs: 0,
+    rename: async () => { failCalls++; throw locked(); }, unlink: async p => { removed.push(p); } });
+} catch (e) { failCode = e.code; }
+check(failCalls === 3 && failCode === 'EPERM' && removed.length === 1 && removed[0] === '/tmp/y.tmp',
+  'replaceFile cleans the temp file and rethrows after retries are exhausted');
+let linuxCalls = 0, missingCalls = 0, missingUnlinked = 0;
+try {
+  await replaceFile('/tmp/z.tmp', '/tmp/z', { platform: 'win32', attempts: 5, delayMs: 0,
+    rename: async () => { missingCalls++; throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
+    unlink: async () => { missingUnlinked++; } });
+} catch {}
+try {
+  await replaceFile('/tmp/l.tmp', '/tmp/l', { platform: 'linux', attempts: 5, delayMs: 0,
+    rename: async () => { linuxCalls++; throw locked(); }, unlink: async () => {} });
+} catch {}
+check(missingCalls === 1 && linuxCalls === 1 && missingUnlinked === 1,
+  'replaceFile does not retry non-Windows or non-transient errors');
 
 console.log(failed ? `\n${failed} failed` : '\nAll passed');
 process.exitCode = failed ? 1 : 0;

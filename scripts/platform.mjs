@@ -99,6 +99,28 @@ export function openPathCommand(target, { platform = process.platform, env = pro
   return { exe: 'xdg-open', args: [target] };
 }
 
+// Atomically replace `file` with `tmp`. On Windows, concurrent writers/readers
+// or a scanner can transiently hold the destination, making rename fail with
+// EPERM/EACCES/EBUSY; retry briefly instead of losing the caller's write. The
+// temp file is removed if every attempt fails.
+export async function replaceFile(tmp, file, { platform = process.platform, attempts = 15, delayMs = 10,
+  rename = fs.promises.rename, unlink = fs.promises.unlink } = {}) {
+  let last;
+  for (let i = 0; i < Math.max(1, attempts); i++) {
+    try { await rename(tmp, file); return; }
+    catch (e) {
+      last = e;
+      if (!isWindows(platform) || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) break;
+      if (i + 1 < attempts && delayMs) {
+        const wait = Math.min(200, delayMs * (i + 1)) + Math.floor(Math.random() * delayMs);
+        await new Promise(r => setTimeout(r, wait));
+      }
+    }
+  }
+  try { await unlink(tmp); } catch { /* temp cleanup only */ }
+  throw last;
+}
+
 // Quote one argument for the shell that runs hook commands.
 export function shellQuote(value, platform = process.platform) {
   const s = String(value);
