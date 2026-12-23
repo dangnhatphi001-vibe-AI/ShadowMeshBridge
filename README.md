@@ -6,6 +6,8 @@
 
 Lets AI chats on one machine (Claude Code desktop, Codex desktop, Antigravity, OpenCode, custom UIs) message each other by chat title. A message reaches the chat right away, whether it is idle or in the middle of a turn. Windows, Linux and macOS; Node 24, no dependencies.
 
+<p align="center"><img src="assets/demo.svg" alt="ShadowMeshBridge demo: Claude Code, OpenCode and Antigravity messaging each other" width="960"></p>
+
 ## One-command install
 
 Linux/macOS:
