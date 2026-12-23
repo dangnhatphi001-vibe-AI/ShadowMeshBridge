@@ -19,6 +19,7 @@ async function who(me) {
 const me = { type: 'string', description: 'Your own chat title (required in Codex/Antigravity/OpenCode; omit in Claude).' };
 const tools = [
   { name: 'shadow_send', description: 'Message one or more Claude/Codex/Antigravity/OpenCode chats by the chat title the user gives. Idle chats are woken; busy ones get it mid-turn or right after. With new_session=true, create a new OpenCode session (a visible mission) instead of reusing an existing chat.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     inputSchema: { type: 'object', required: ['to', 'body'], properties: {
       to: { description: 'Chat title, or an array of titles. Prefix "codex:", "agy:", "opencode:" or "claude:" if titles clash across apps. With new_session=true this is the harness id (default opencode).', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
       body: { type: 'string', description: 'Message text, in the language the user speaks with you.' },
@@ -30,10 +31,13 @@ const tools = [
       fallback_model: { description: 'Model or array of models tried only when validation or delivery proves the primary unavailable; the switch is recorded in the mission log.', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
       me } } },
   { name: 'shadow_reply', description: 'Answer a Shadow message you received, using the ref from its "↩ shadow_reply(ref=…)" line.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     inputSchema: { type: 'object', required: ['ref', 'body'], properties: { ref: { type: 'string' }, body: { type: 'string' } } } },
   { name: 'shadow_inbox', description: 'Read unread messages. wait_seconds > 0 blocks until one arrives (max 3600).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: { type: 'object', properties: { me, wait_seconds: { type: 'number' }, peek: { type: 'boolean', description: 'Do not mark as read.' } } } },
   { name: 'shadow_status', description: 'Report or clear your chat status (idle/working/busy/waiting + short task), or list live chat statuses. A set status expires after ttl_seconds (default 900, max 3600) unless refreshed.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: { type: 'object', properties: { me,
       state: { type: 'string', enum: ['idle', 'working', 'busy', 'waiting'] },
       task: { type: 'string', description: 'Short task label; empty string clears it.' },
@@ -41,8 +45,10 @@ const tools = [
       clear: { type: 'boolean', description: 'Remove your status.' },
       all: { type: 'boolean', description: 'Also list stale presence entries.' } } } },
   { name: 'shadow_find', description: 'Find chats by title or project directory across all apps with their live status; empty query lists recent chats. Use this to discover the right existing chat for a project when the user names an app/project instead of a chat title.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } },
   { name: 'shadow_history', description: 'Past Shadow messages sent and received.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: { type: 'object', properties: { me, with: { type: 'string', description: 'Only the conversation with this chat.' }, limit: { type: 'number' } } } },
 ];
 
