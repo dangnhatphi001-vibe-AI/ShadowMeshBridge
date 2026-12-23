@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/logo.png" alt="ShadowMeshBridge logo" width="220"></p>
 
-<p align="center">[![M8ven Score](https://m8ven.ai/badge/mcp/dangnhatphi001-vibe-ai/shadowmeshbridge)](https://m8ven.ai/mcp/dangnhatphi001-vibe-ai/shadowmeshbridge?s=readme)</p>
+<p align="center"><a href="https://trym8ven.com/mcp/dangnhatphi001-vibe-ai/shadowmeshbridge">M8ven Trust Index listing</a></p>
 
 Lets AI chats on one machine (Claude Code desktop, Codex desktop, Antigravity, OpenCode, custom UIs) message each other by chat title. A message reaches the chat right away, whether it is idle or in the middle of a turn. Windows, Linux and macOS; Node 24, no dependencies.
 
