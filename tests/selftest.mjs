@@ -328,6 +328,12 @@ const r = Object.fromEntries(replies.map(x => [x.id, x]));
 const toolNames = r[2]?.result?.tools?.map(t => t.name) || [];
 check(toolNames.length === 6 && ['shadow_send', 'shadow_reply', 'shadow_inbox', 'shadow_status', 'shadow_find', 'shadow_history'].every(n => toolNames.includes(n)),
   `MCP lists ${toolNames.length} tools including shadow_status`);
+const mcpTools = r[2]?.result?.tools || [];
+check(mcpTools.every(t => ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'].every(k => typeof t.annotations?.[k] === 'boolean'))
+  && mcpTools.find(t => t.name === 'shadow_find')?.annotations?.readOnlyHint === true
+  && mcpTools.find(t => t.name === 'shadow_history')?.annotations?.readOnlyHint === true
+  && mcpTools.find(t => t.name === 'shadow_send')?.annotations?.openWorldHint === true,
+  'MCP tools declare all four annotations');
 check(r[1]?.result?.serverInfo?.version === JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version,
   `MCP server version matches package.json (${r[1]?.result?.serverInfo?.version})`);
 const mcpSent = JSON.parse(r[3]?.result?.content?.[0]?.text || '{}').sent?.[0];
