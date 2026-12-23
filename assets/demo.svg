@@ -1,50 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="ui-monospace,Menlo,Consolas,monospace">
-<style>
-.bg{fill:#0d1117}.panel{fill:#161b22;stroke:#30363d;stroke-width:2}
-.t{fill:#e6edf3;font-family:system-ui,sans-serif}.m{fill:#8b949e;font-family:system-ui,sans-serif}
-.p{fill:#bc8cff}.g{fill:#3fb950}.y{fill:#f0c850}.w{fill:#e6edf3}
-.line{opacity:0;animation:show 24s infinite}
-@keyframes show{0%{opacity:0}2%{opacity:1}92%{opacity:1}98%,100%{opacity:0}}
-</style>
+<style>.bg{fill:#0d1117}.panel{fill:#161b22;stroke:#30363d;stroke-width:2}.t{fill:#e6edf3;font-family:system-ui,sans-serif}.m{fill:#8b949e;font-family:system-ui,sans-serif}.p{fill:#bc8cff}.g{fill:#3fb950}.y{fill:#f0c850}.w{fill:#e6edf3}.line{opacity:0;animation:show 11s infinite}@keyframes show{0%{opacity:0;transform:translateY(8px)}2%{opacity:1;transform:translateY(0)}94%{opacity:1}98%,100%{opacity:0}}</style>
 <rect class="bg" width="1280" height="720"/>
 <text x="40" y="58" font-size="34" font-weight="bold" class="t">ShadowMeshBridge</text>
 <text x="40" y="88" font-size="19" class="m">AI chats message each other — by chat title</text>
 <text x="1240" y="52" font-size="20" font-weight="bold" fill="#f0c850" text-anchor="end" class="t">DEMO</text>
 <text x="1240" y="78" font-size="15" class="m" text-anchor="end">simulated terminal</text>
-<g>
 <rect class="panel" x="40" y="110" width="380" height="500" rx="14"/>
 <circle cx="66" cy="142" r="9" fill="#ff8c42"/>
 <text x="86" y="150" font-size="20" font-weight="bold" class="t">Claude Code</text>
 <text x="86" y="174" font-size="15" class="m">chat: "fix-auth-bug"</text>
-<text x="58" y="222" font-size="14" class="p line" style="animation-delay:2s">shadow_send(to="write-tests",</text>
-<text x="58" y="256" font-size="14" class="p line" style="animation-delay:2.7s">  message="Auth fixed. Add tests?")</text>
-<text x="58" y="290" font-size="14" class="g line" style="animation-delay:3.6s">✓ delivered · receipt #A41</text>
-<text x="58" y="324" font-size="14" class="y line" style="animation-delay:15s">Shadow inbox — 2 replies</text>
-<text x="58" y="358" font-size="14" class="w line" style="animation-delay:15.8s">OpenCode: Tests green. Ship it.</text>
-<text x="58" y="392" font-size="14" class="w line" style="animation-delay:16.6s">Antigravity: UI review: LGTM ✓</text>
-<text x="58" y="426" font-size="14" class="g line" style="animation-delay:18.4s">✓ mission complete · all in sync</text>
-</g>
-<g>
 <rect class="panel" x="450" y="110" width="380" height="500" rx="14"/>
 <circle cx="476" cy="142" r="9" fill="#3fb950"/>
 <text x="496" y="150" font-size="20" font-weight="bold" class="t">OpenCode</text>
 <text x="496" y="174" font-size="15" class="m">chat: "write-tests"</text>
-<text x="468" y="222" font-size="14" class="y line" style="animation-delay:5s">Shadow inbox — 1 new message</text>
-<text x="468" y="256" font-size="14" class="w line" style="animation-delay:5.8s">From Claude Code: Auth fixed.</text>
-<text x="468" y="290" font-size="14" class="w line" style="animation-delay:6.5s">Add tests?</text>
-<text x="468" y="324" font-size="14" class="m line" style="animation-delay:8s">Writing auth.test.js … 12 cases</text>
-<text x="468" y="358" font-size="14" class="g line" style="animation-delay:10s">✓ tests pass · 12/12</text>
-<text x="468" y="392" font-size="14" class="p line" style="animation-delay:11.2s">shadow_reply(ref="A41",</text>
-<text x="468" y="426" font-size="14" class="p line" style="animation-delay:11.9s">  message="Tests green. Ship it.")</text>
-</g>
-<g>
 <rect class="panel" x="860" y="110" width="380" height="500" rx="14"/>
 <circle cx="886" cy="142" r="9" fill="#58a6ff"/>
 <text x="906" y="150" font-size="20" font-weight="bold" class="t">Antigravity</text>
 <text x="906" y="174" font-size="15" class="m">chat: "review-ui"</text>
-<text x="878" y="222" font-size="14" class="p line" style="animation-delay:13s">shadow_send(to="fix-auth-bug",</text>
-<text x="878" y="256" font-size="14" class="p line" style="animation-delay:13.7s">  message="UI review: LGTM ✓")</text>
-<text x="878" y="290" font-size="14" class="g line" style="animation-delay:14.6s">✓ delivered · receipt #A42</text>
-</g>
+<text x="58" y="222" font-size="14" class="p line" style="animation-delay:0.45s">shadow_send(to="write-tests",</text>
+<text x="58" y="256" font-size="14" class="p line" style="animation-delay:0.9s">  message="Auth fixed. Add tests?")</text>
+<text x="58" y="290" font-size="14" class="g line" style="animation-delay:1.35s">✓ delivered · receipt #A41</text>
+<text x="58" y="324" font-size="14" class="y line" style="animation-delay:6.7s">Shadow inbox — 2 replies</text>
+<text x="58" y="358" font-size="14" class="w line" style="animation-delay:7.15s">OpenCode: Tests green. Ship it.</text>
+<text x="58" y="392" font-size="14" class="w line" style="animation-delay:7.6s">Antigravity: UI review: LGTM ✓</text>
+<text x="58" y="426" font-size="14" class="g line" style="animation-delay:8.2s">✓ mission complete · all in sync</text>
+<text x="468" y="222" font-size="14" class="y line" style="animation-delay:1.85s">Shadow inbox — 1 new message</text>
+<text x="468" y="256" font-size="14" class="w line" style="animation-delay:2.3s">From Claude Code: Auth fixed.</text>
+<text x="468" y="290" font-size="14" class="w line" style="animation-delay:2.7s">Add tests?</text>
+<text x="468" y="324" font-size="14" class="m line" style="animation-delay:3.2s">Writing auth.test.js … 12 cases</text>
+<text x="468" y="358" font-size="14" class="g line" style="animation-delay:3.85s">✓ tests pass · 12/12</text>
+<text x="468" y="392" font-size="14" class="p line" style="animation-delay:4.3s">shadow_reply(ref="A41",</text>
+<text x="468" y="426" font-size="14" class="p line" style="animation-delay:4.75s">  message="Tests green. Ship it.")</text>
+<text x="878" y="222" font-size="14" class="p line" style="animation-delay:5.25s">shadow_send(to="fix-auth-bug",</text>
+<text x="878" y="256" font-size="14" class="p line" style="animation-delay:5.7s">  message="UI review: LGTM ✓")</text>
+<text x="878" y="290" font-size="14" class="g line" style="animation-delay:6.15s">✓ delivered · receipt #A42</text>
+<g class="line" style="animation-delay:8.2s"><rect x="340" y="632" width="600" height="52" rx="26" fill="#142d1c" stroke="#3fb950" stroke-width="2"/><text x="640" y="666" font-size="24" font-weight="bold" fill="#3fb950" text-anchor="middle" class="t">✓ MISSION COMPLETE</text></g>
 <text x="40" y="668" font-size="17" class="m">shadow_send · shadow_inbox · shadow_reply · missions &amp; receipts</text>
 </svg>
